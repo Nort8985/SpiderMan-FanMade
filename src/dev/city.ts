@@ -1,0 +1,44 @@
+// Временный стенд города. В сборку не попадает.
+import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { CityPlan } from '../game/world/CityPlan';
+import { World } from '../game/world/World';
+import { Pipeline } from '../game/render/Pipeline';
+import { PRESETS } from '../game/render/Quality';
+import type { WeatherName } from '../game/world/Sky';
+import type { QualityName } from '../game/core/Settings';
+
+const canvas = document.getElementById('c') as HTMLCanvasElement;
+const P = new URLSearchParams(location.search);
+const q = { ...PRESETS[(P.get('q') ?? 'high') as QualityName], dpr: 1 };
+const W = Number(P.get('w') ?? 960), H = Number(P.get('h') ?? 540);
+canvas.style.width = W + 'px';
+canvas.style.height = H + 'px';
+const plan = new CityPlan();
+const pipe = new Pipeline(canvas, q);
+pipe.resize(W, H);
+const t0 = performance.now();
+const world = await World.create(plan, null, q, () => {});
+const scene = new Scene();
+scene.add(world.group);
+world.sky.autoWeather = false;
+const cam = new PerspectiveCamera(62, W / H, 0.15, 4000);
+console.log('world built in', (performance.now() - t0).toFixed(0), 'ms');
+(window as unknown as Record<string, unknown>).__view = (px: number, py: number, pz: number, tx: number, ty: number, tz: number, hour: number, w: WeatherName) => {
+  cam.position.set(px, py, pz);
+  cam.lookAt(tx, ty, tz);
+  cam.updateMatrixWorld(true);
+  world.sky.hour = hour;
+  world.sky.setWeather(w, true);
+  const d = cam.getWorldDirection(new Vector3());
+  const focus = cam.position.clone().addScaledVector(d, 25);
+  world.props.setQuality(q);
+  for (let i = 0; i < 2; i++) world.update(0.016, cam.position, d, focus);
+  world.prerender(pipe.renderer, scene, true);
+  const a = performance.now();
+  pipe.render(scene, cam);
+  pipe.renderer.getContext().finish();
+  const i = pipe.renderer.info.render;
+  return `calls ${i.calls} tris ${i.triangles} ms ${(performance.now() - a).toFixed(0)}`;
+};
+(window as unknown as Record<string, unknown>).__roads = { x: plan.roadsX.map((r) => r.c), z: plan.roadsZ.map((r) => r.c), park: plan.park, lm: plan.landmark, river: plan.river, bridges: plan.bridges };
+document.title = 'ready';

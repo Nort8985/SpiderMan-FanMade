@@ -1,0 +1,10 @@
+import { createRequire } from 'node:module';
+const pp = createRequire('/tmp/e2e/')('puppeteer-core');
+const browser = await (pp.default ?? pp).launch({ executablePath: '/tmp/chromium', headless: 'shell', args: ['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'], defaultViewport: { width: 1200, height: 800 } });
+const page = await browser.newPage();
+page.on('console', m => console.log(m.type(), m.text().slice(0,1000)));
+page.on('pageerror', e => console.log('ERROR', e.message));
+await page.goto('http://127.0.0.1:5202/model.html', { waitUntil: 'load' });
+await page.waitForFunction(() => document.title === 'ready', { timeout: 90000 });
+await page.screenshot({ path: 'shots/model-before.jpg', type: 'jpeg', quality: 90 });
+await browser.close();
