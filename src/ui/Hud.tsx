@@ -3,27 +3,29 @@ import type { Game } from '../game/core/Game';
 import { keyLabel } from '../game/core/Settings';
 import { useUi } from './store';
 
-/** Брюшко паука: широкое сверху, сужается книзу — как у настоящего. */
-const BODY = 'M160 24 C198 26 228 40 233 58 C237 74 212 92 180 94 C172 94.5 166 95 160 95 C154 95 148 94.5 140 94 C108 92 83 74 87 58 C92 40 122 26 160 24 Z';
+/** Брюшко-сердце: тонкий контур, слева внутри — здоровье, справа — шёлк. */
+const HEART = 'M160 94 C126 70 108 56 108 46 C108 34 120 30 129 30 C141 30 155 38 160 46 C165 38 179 30 191 30 C200 30 212 34 212 46 C212 56 194 70 160 94 Z';
 
-/** Четыре лапы справа и педипальпа у головы; левая сторона — зеркальная копия. */
-const LEGS = ['M200 32 236 10 272 6', 'M226 46 272 26 312 30', 'M230 64 278 66 314 78', 'M206 84 236 92 242 96', 'M174 22 186 32 196 34'];
+/** Голова — маленькое сердце: в него снизу набирается сосредоточенность. */
+const HEAD = 'M160 42 C148 34 140 30 140 24 C140 18 146 14 152 14 C156 14 159 17 160 20 C161 17 164 14 168 14 C174 14 180 18 180 24 C180 30 172 34 160 42 Z';
+
+/** Четыре пары тонких лап и педипальпы у головы; левая сторона — зеркальная копия. */
+const LEGS = ['M192 36 216 12 262 6', 'M206 46 240 26 300 20', 'M208 62 244 62 300 72', 'M196 80 230 86 262 94', 'M176 28 186 17 195 21'];
 
 /**
- * Паук-индикатор: левая половина брюшка — здоровье, правая — шёлк,
- * позвоночник между ними — сосредоточенность, глаза на голове — просто глаза.
+ * Паук-индикатор: тело — сердце (слева здоровье, справа шёлк), голова — маленькое
+ * сердце с сосредоточенностью, лапы тонкие, как в наброске.
  */
 function SpiderGauge() {
   return (
     <div className="gauge" data-h="hpbox">
       <svg viewBox="0 0 320 96" className="h-full w-full" aria-hidden="true">
         <defs>
-          <clipPath id="sp-body"><path d={BODY} /></clipPath>
-          <clipPath id="sp-l"><rect x="0" y="0" width="152" height="96" /></clipPath>
-          <clipPath id="sp-r"><rect x="168" y="0" width="152" height="96" /></clipPath>
-          <clipPath id="sp-spine"><rect x="154" y="16" width="12" height="66" rx="6" /></clipPath>
+          <clipPath id="sp-body"><path d={HEART} /></clipPath>
+          <clipPath id="sp-head"><path d={HEAD} /></clipPath>
         </defs>
-        <g stroke="#14101f" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity=".72">
+        {/* Лапы — позади тела, тонкие. */}
+        <g fill="none" stroke="#14101f" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="miter" opacity=".8">
           {LEGS.map((d) => (
             <path key={d} d={d} />
           ))}
@@ -31,27 +33,28 @@ function SpiderGauge() {
             <path key={`m${d}`} d={d} transform="translate(320 0) scale(-1 1)" />
           ))}
         </g>
-        <g fill="#14101f" opacity=".72">
-          <path d={BODY} />
-          <circle cx="160" cy="14" r="14" />
+        {/* Тёмная подложка тела: цифры читаются и на пустой половине. */}
+        <g fill="#14101f" fillOpacity=".34" stroke="none">
+          <path d={HEART} />
+          <path d={HEAD} />
         </g>
+        {/* Здоровье слева, шёлк справа — заливки расходятся от середины. */}
         <g clipPath="url(#sp-body)">
-          <g clipPath="url(#sp-l)">
-            <rect className="hp-fill" data-h="hp" x="0" y="0" width="152" height="96" />
-          </g>
-          <g clipPath="url(#sp-r)">
-            <rect className="silk-fill" data-h="silk" x="168" y="0" width="152" height="96" />
-          </g>
+          <rect className="hp-fill" data-h="hp" x="108" y="30" width="52" height="64" />
+          <rect className="silk-fill" data-h="silk" x="160" y="30" width="52" height="64" />
         </g>
-        <g clipPath="url(#sp-spine)" className="focus-box" data-h="focusbox">
-          <rect x="154" y="16" width="12" height="66" fill="#3a2f55" />
-          <rect className="focus-fill" data-h="focus" x="154" y="16" width="12" height="66" />
+        {/* Сосредоточенность заполняет голову снизу. */}
+        <g clipPath="url(#sp-head)" className="focus-box" data-h="focusbox">
+          <rect className="focus-fill" data-h="focus" x="140" y="14" width="40" height="28" />
         </g>
-        <circle cx="154.5" cy="11" r="3.2" fill="#f1e7d3" />
-        <circle cx="165.5" cy="11" r="3.2" fill="#f1e7d3" />
+        {/* Контуры — тонкой линией, как в наброске. */}
+        <g fill="none" stroke="#14101f" strokeWidth="3.4" strokeLinejoin="round">
+          <path d={HEART} />
+          <path d={HEAD} />
+        </g>
       </svg>
-      <span className="gauge-n left-[30%]" data-h="hpn" />
-      <span className="gauge-n right-[30%]" data-h="silkn" />
+      <span className="gauge-n left-[41%]" data-h="hpn" />
+      <span className="gauge-n left-[59%]" data-h="silkn" />
     </div>
   );
 }
