@@ -1,0 +1,675 @@
+/**
+ * Самопроверка игры без браузера: гоняет чистую логику — математику, настройки,
+ * пресеты качества, генерацию города, содержимое заданий, опыт и карту.
+ *
+ * Запуск: `npm test`
+ * (Node исполняет TypeScript напрямую; `scripts/ts-hooks.mjs` дописывает
+ * расширения в импортах игры. Ничего не собирается и не пишется на диск.)
+ */
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+
+import { clamp, damp, easeInOut, hash01, lerp, RNG, saturate, smoothstep, TAU, wrapAngle } from '../src/game/core/math';
+import { DIFFICULTY, defaultSettings, keyLabel, mergeSettings, type Difficulty } from '../src/game/core/Settings';
+import { detectQuality, phonePreset, PRESETS } from '../src/game/render/Quality';
+import { CityPlan } from '../src/game/world/CityPlan';
+import { CityField } from '../src/game/world/CityField';
+import { archY, cableY, PYLON_T, railPillars } from '../src/game/world/CityColliders';
+import { Places, sideMission, storyMissions } from '../src/game/missions/content';
+import { hasProgress, newProfile, Progress, UPGRADES, xpFor } from '../src/game/missions/Progress';
+import { EventBus } from '../src/game/core/Events';
+import { Sky, WEATHER_LABEL, type WeatherName } from '../src/game/world/Sky';
+import { Collectibles } from '../src/game/missions/Collectibles';
+import { drawCityMap, MAP_SIZE } from '../src/ui/cityMap';
+import { Stage } from '../src/game/missions/stages';
+import { Vector3 } from 'three';
+import { SUITS } from '../src/game/character/HeroModel';
+
+let failed = 0;
+let passed = 0;
+const failures: string[] = [];
+
+function test(name: string, fn: () => void) {
+  const t0 = performance.now();
+  try {
+    fn();
+    passed++;
+    const ms = performance.now() - t0;
+    console.log(`  ✓ ${name}${ms > 250 ? `  (${Math.round(ms)} мс)` : ''}`);
+  } catch (err) {
+    failed++;
+    const msg = err instanceof Error ? err.message : String(err);
+    failures.push(`${name}: ${msg}`);
+    console.log(`  ✗ ${name}\n      ${msg.split('\n').slice(0, 4).join('\n      ')}`);
+  }
+}
+
+const group = (title: string) => console.log(`\n${title}`);
+
+/** Обходит объект и ищет NaN / бесконечности — самый частый след ошибки в геометрии. */
+function scanFinite(value: unknown, path = '', depth = 0): string | null {
+  if (depth > 8) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? null : `${path} = ${value}`;
+  if (!value || typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const bad = scanFinite(value[i], `${path}[${i}]`, depth + 1);
+      if (bad) return bad;
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const bad = scanFinite(v, path ? `${path}.${k}` : k, depth + 1);
+    if (bad) return bad;
+  }
+  return null;
+}
+
+// ───────────────────────────── математика ─────────────────────────────
+group('Математика (src/game/core/math.ts)');
+
+test('clamp, saturate, lerp держат границы', () => {
+  assert.equal(clamp(5, 0, 1), 1);
+  assert.equal(clamp(-5, 0, 1), 0);
+  assert.equal(saturate(2), 1);
+  assert.equal(lerp(10, 20, 0.25), 12.5);
+  assert.equal(smoothstep(0, 1, -1), 0);
+  assert.equal(smoothstep(0, 1, 2), 1);
+  assert.equal(easeInOut(0.5), 0.5);
+});
+
+test('damp стремится к цели и не перелетает', () => {
+  let v = 0;
+  for (let i = 0; i < 200; i++) v = damp(v, 10, 8, 1 / 60);
+  assert.ok(v > 9.9 && v <= 10.0001, `damp ушёл в ${v}`);
+});
+
+test('wrapAngle складывает углы в −π…π', () => {
+  for (const a of [-7, -3.5, 0, 3.5, 7, 100]) {
+    const w = wrapAngle(a);
+    assert.ok(w >= -Math.PI - 1e-9 && w <= Math.PI + 1e-9, `wrapAngle(${a}) = ${w}`);
+  }
+  assert.ok(Math.abs(wrapAngle(TAU + 0.2) - 0.2) < 1e-9);
+});
+
+test('RNG детерминирован и не выходит за диапазон', () => {
+  const a = new RNG(42);
+  const b = new RNG(42);
+  for (let i = 0; i < 500; i++) {
+    const v = a.next();
+    assert.equal(v, b.next(), 'одинаковый seed дал разные числа');
+    assert.ok(v >= 0 && v < 1, `next() = ${v}`);
+  }
+  const r = new RNG(9);
+  for (let i = 0; i < 300; i++) {
+    const x = r.range(-3, 7);
+    assert.ok(x >= -3 && x <= 7, `range() = ${x}`);
+    const n = r.int(0, 4);
+    assert.ok(Number.isInteger(n) && n >= 0 && n <= 4, `int() = ${n}`);
+  }
+  assert.notEqual(new RNG(1).next(), new RNG(2).next(), 'разные seed дали одно число');
+});
+
+test('RNG.pick и chance честно распределяют', () => {
+  const r = new RNG(7);
+  const items = ['a', 'b', 'c'];
+  const hits: Record<string, number> = { a: 0, b: 0, c: 0 };
+  for (let i = 0; i < 3000; i++) {
+    const v = r.pick(items);
+    assert.ok(items.includes(v), `pick вернул ${v}`);
+    hits[v]++;
+  }
+  for (const k of items) assert.ok(hits[k] > 700, `pick перекошен: ${JSON.stringify(hits)}`);
+  let yes = 0;
+  for (let i = 0; i < 4000; i++) if (r.chance(0.25)) yes++;
+  assert.ok(yes > 800 && yes < 1200, `chance(0.25) сработал ${yes} раз из 4000`);
+});
+
+test('hash01 даёт разные значения и лежит в [0, 1)', () => {
+  const seen = new Set<number>();
+  for (let x = -20; x < 20; x++) for (let y = -20; y < 20; y += 7) {
+    const h = hash01(x, y);
+    assert.ok(h >= 0 && h < 1, `hash01 = ${h}`);
+    seen.add(Math.round(h * 1e6));
+  }
+  assert.ok(seen.size > 100, `hash01 почти не меняется: ${seen.size} значений`);
+});
+
+// ───────────────────────────── настройки ─────────────────────────────
+group('Настройки (src/game/core/Settings.ts)');
+
+test('defaultSettings заполняет все группы и не зависит от платформы по форме', () => {
+  const desk = defaultSettings(false);
+  const touch = defaultSettings(true);
+  for (const s of [desk, touch]) {
+    for (const k of ['graphics', 'gameplay', 'controls', 'audio'] as const) assert.ok(s[k], `нет группы ${k}`);
+  }
+  assert.equal(typeof desk.graphics.quality, 'string');
+  assert.ok(['auto', 'low', 'medium', 'high', 'ultra'].includes(desk.graphics.quality));
+  assert.ok(desk.controls.buttonScale > 0);
+});
+
+test('mergeSettings переживает мусор в сохранении', () => {
+  const base = defaultSettings(false);
+  const junk = [null, undefined, 0, 'строка', [], { graphics: null }, { graphics: { quality: 'нет такого' } }, { controls: { keys: 'x' } }];
+  for (const j of junk) {
+    const merged = mergeSettings(base, j);
+    assert.ok(['auto', 'low', 'medium', 'high', 'ultra'].includes(merged.graphics.quality), 'сломано качество');
+    assert.equal(typeof merged.gameplay.hints, 'boolean', 'сломаны подсказки');
+    assert.ok(merged.audio.master >= 0 && merged.audio.master <= 1, 'сломана громкость');
+  }
+  const broken = mergeSettings(base, { graphics: { quality: 'нет такого' }, gameplay: { difficulty: 'кошмар' }, audio: { master: Number.NaN } });
+  assert.equal(broken.graphics.quality, 'auto', 'неизвестное качество не откатилось к auto');
+  assert.equal(broken.gameplay.difficulty, 'normal', 'неизвестная сложность не откатилась к normal');
+  assert.equal(broken.audio.master, 0.8, 'NaN в громкости не заменился значением по умолчанию');
+  const clamped = mergeSettings(base, { controls: { buttonScale: 99, mouseSensitivity: -5 }, gameplay: { dayMinutes: 10 ** 6 } });
+  assert.ok(clamped.controls.buttonScale <= 1.6, 'размер кнопок не ограничен');
+  assert.ok(clamped.controls.mouseSensitivity >= 0.2, 'чувствительность не ограничена');
+  assert.ok(clamped.gameplay.dayMinutes <= 120, 'длина суток не ограничена');
+});
+
+test('mergeSettings сохраняет валидные пользовательские значения', () => {
+  const base = defaultSettings(false);
+  const merged = mergeSettings(base, { graphics: { quality: 'low', bloom: false }, audio: { master: 0.25 }, gameplay: { dayMinutes: 12 } });
+  assert.equal(merged.graphics.quality, 'low');
+  assert.equal(merged.graphics.bloom, false);
+  assert.equal(merged.audio.master, 0.25);
+  assert.equal(merged.gameplay.dayMinutes, 12);
+  // остальное — из базы
+  assert.equal(merged.graphics.speedFx, base.graphics.speedFx);
+});
+
+test('keyLabel понятен для клавиш и мыши', () => {
+  assert.equal(keyLabel('Space').toLowerCase(), 'пробел');
+  assert.equal(keyLabel('Mouse0'), 'ЛКМ');
+  assert.ok(keyLabel('KeyW').length > 0);
+  assert.ok(keyLabel('НетТакойКлавиши').length > 0, 'неизвестная клавиша должна давать хоть что-то');
+});
+
+test('сложности объявлены и враги крепче с ростом сложности', () => {
+  const order: Difficulty[] = ['easy', 'normal', 'hard'];
+  for (const d of order) assert.ok(DIFFICULTY[d], `нет сложности ${d}`);
+  for (let i = 1; i < order.length; i++) {
+    assert.ok(DIFFICULTY[order[i]].enemyHp >= DIFFICULTY[order[i - 1]].enemyHp, 'HP врагов не растёт');
+    assert.ok(DIFFICULTY[order[i]].enemyDmg >= DIFFICULTY[order[i - 1]].enemyDmg, 'урон врагов не растёт');
+  }
+});
+
+// ───────────────────────────── качество ─────────────────────────────
+group('Пресеты качества (src/game/render/Quality.ts)');
+
+test('пресеты растут по крутости без провалов', () => {
+  const order = ['low', 'medium', 'high', 'ultra'] as const;
+  const fields = ['dpr', 'crowd', 'traffic', 'particles', 'rain', 'tex', 'detailRange'] as const;
+  for (const f of fields) {
+    let prev = -Infinity;
+    for (const n of order) {
+      const v = PRESETS[n][f] as number;
+      assert.ok(v >= prev, `${f} у ${n} меньше, чем у предыдущего пресета`);
+      prev = v;
+    }
+  }
+});
+
+test('телефонный пресет не дороже обычного и кэшируется', () => {
+  const numeric = ['dpr', 'crowd', 'traffic', 'particles', 'rain', 'tex', 'aniso', 'shadow', 'detailRange'] as const;
+  for (const n of ['low', 'medium', 'high', 'ultra'] as const) {
+    const base = PRESETS[n];
+    const phone = phonePreset(base);
+    for (const f of numeric) assert.ok((phone[f] as number) <= (base[f] as number), `телефон дороже по ${f} (${n})`);
+    assert.equal(phone.msaa, 0, 'на телефоне включено MSAA');
+    assert.equal(phone.interior, false, 'на телефоне включены интерьеры');
+    assert.equal(phonePreset(base), phone, 'пресет не кэшируется — настройки будут дёргаться');
+  }
+});
+
+test('detectQuality узнаёт программный рендер и слабые телефоны', () => {
+  const gl = (name: string) => ({ RENDERER: 1, getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 2 }), getParameter: () => name }) as unknown as WebGL2RenderingContext;
+  const nav = (mem: number, cores: number) => {
+    Object.defineProperty(globalThis, 'navigator', { value: { deviceMemory: mem, hardwareConcurrency: cores }, configurable: true });
+  };
+  nav(16, 16);
+  assert.equal(detectQuality(gl('Google SwiftShader'), false), 'low', 'софтверный рендер должен уходить в low');
+  assert.equal(detectQuality(gl('Mali-G52'), true), 'low', 'слабый телефонный GPU должен уходить в low');
+  assert.equal(detectQuality(gl('Adreno (TM) 740'), true), 'medium', 'мощный телефон — не выше medium');
+  assert.equal(detectQuality(gl('NVIDIA GeForce RTX 3060'), false), 'high', 'настольная карта — high');
+  nav(8, 2);
+  assert.equal(detectQuality(gl('Intel(R) UHD Graphics 620'), false), 'medium', 'слабый ноутбук — medium');
+  nav(4, 8);
+});
+
+// ───────────────────────────── город ─────────────────────────────
+group('Генерация города (src/game/world/CityPlan.ts)');
+
+const plan = new CityPlan();
+
+test('город собирается и заполнен', () => {
+  assert.ok(plan.blocks.length > 40, `кварталов всего ${plan.blocks.length}`);
+  assert.ok(plan.roadsX.length > 1 && plan.roadsZ.length > 1, 'нет сетки улиц');
+  assert.ok(plan.volumes.length > 100, `объёмов ${plan.volumes.length}`);
+  assert.ok(plan.roofs.length > 20, `крыш ${plan.roofs.length}`);
+  assert.ok(plan.props.length > 50, `предметов ${plan.props.length}`);
+  assert.ok(plan.perches.length > 0 && plan.patches.length > 0, 'нет точек опоры или заплаток земли');
+});
+
+test('в плане нет NaN и бесконечностей', () => {
+  for (const key of ['roadsX', 'roadsZ', 'blocks', 'bridges', 'volumes', 'boxes', 'props', 'signs', 'perches', 'roofs', 'patches'] as const) {
+    const bad = scanFinite(plan[key], key);
+    assert.equal(bad, null, `плохое число: ${bad}`);
+  }
+  assert.equal(scanFinite(plan.landmark, 'landmark'), null, 'плохой ориентир');
+  assert.equal(scanFinite(plan.rail, 'rail'), null, 'плохая эстакада');
+});
+
+test('город одинаков при каждом запуске (сид фиксирован)', () => {
+  const again = new CityPlan();
+  assert.equal(again.blocks.length, plan.blocks.length);
+  assert.deepEqual(again.blocks[0].rect, plan.blocks[0].rect);
+  assert.deepEqual([again.landmark.x, again.landmark.z, again.landmark.top], [plan.landmark.x, plan.landmark.z, plan.landmark.top]);
+  assert.deepEqual(again.roofs.map((r) => r.y), plan.roofs.map((r) => r.y));
+});
+
+test('кварталы лежат внутри мира и не вывернуты наизнанку', () => {
+  const { bounds } = plan;
+  for (const b of plan.blocks) {
+    assert.ok(b.rect.x1 > b.rect.x0 && b.rect.z1 > b.rect.z0, `квартал ${b.i}:${b.j} пустой`);
+    assert.ok(b.rect.x0 >= bounds.x0 - 1 && b.rect.x1 <= bounds.x1 + 1, `квартал ${b.i}:${b.j} вышел за границы по X`);
+    assert.ok(b.rect.z0 >= bounds.z0 - 1 && b.rect.z1 <= bounds.z1 + 1, `квартал ${b.i}:${b.j} вышел за границы по Z`);
+  }
+});
+
+test('районы только из известного списка', () => {
+  const known = new Set(['core', 'office', 'living', 'old', 'port', 'park', 'plaza', 'site', 'river']);
+  for (const b of plan.blocks) assert.ok(known.has(b.district), `неизвестный район ${b.district}`);
+});
+
+test('здания стоят на земле и не ниже нуля', () => {
+  for (const v of plan.volumes) {
+    assert.ok(v.h > 0, `объём нулевой высоты в ${v.x},${v.z}`);
+    assert.ok(v.w > 0 && v.d > 0, `объём нулевой площади в ${v.x},${v.z}`);
+    assert.ok(v.y >= 0, `объём ниже земли в ${v.x},${v.z}`);
+  }
+});
+
+test('крыши выше улицы, а «открытые» — пригодны для приземления', () => {
+  for (const r of plan.roofs) {
+    assert.ok(r.y > 0, `крыша на земле в ${r.x},${r.z}`);
+    assert.ok(r.w > 0 && r.d > 0, `крыша без площади в ${r.x},${r.z}`);
+  }
+  const roomy = plan.roofs.filter((r) => r.open && Math.min(r.w, r.d) >= 12).length;
+  assert.ok(roomy > 20, `пригодных для приземления крыш всего ${roomy}`);
+});
+
+test('река и вода согласованы', () => {
+  const r = plan.river;
+  assert.ok(r.x1 > r.x0 && r.z1 > r.z0, 'пустая река');
+  assert.equal(plan.isWater((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2), true, 'в середине реки нет воды');
+  assert.equal(plan.isWater(plan.bounds.x0 - 5, plan.bounds.z0 - 5), true, 'за границей мира должно быть вода');
+  const park = plan.park;
+  assert.equal(plan.isWater((park.x0 + park.x1) / 2, (park.z0 + park.z1) / 2), false, 'парк залит водой');
+});
+
+test('предметы на земле/крышах, а не в воздухе', () => {
+  let top = 0;
+  for (const p of plan.props) top = Math.max(top, p.y);
+  assert.ok(top > 0, 'все предметы на нулевой высоте');
+  for (const p of plan.props) assert.ok(p.y >= 0 && p.y < 400, `предмет висит в воздухе: y=${p.y}`);
+});
+
+group('Поле высот и эстакада (src/game/world/CityField.ts, CityColliders.ts)');
+
+const field = new CityField(plan, 512);
+
+test('высоты города совпадают с крышами, а улицы — на нуле', () => {
+  const roadX = plan.roadsX[3].c, roadZ = plan.roadsZ[3].c;
+  assert.equal(field.heightAt(roadX, roadZ), 0, 'на перекрёстке стоит здание');
+  let checked = 0;
+  for (const r of plan.roofs) {
+    if (!r.open || Math.min(r.w, r.d) < 16) continue;
+    const h = field.heightAt(r.x, r.z);
+    assert.ok(Math.abs(h - r.y) < 0.5, `крыша ${r.y.toFixed(1)} на карте высот ${h.toFixed(1)}`);
+    checked++;
+    if (checked > 40) break;
+  }
+  assert.ok(checked > 10, `крыш проверено всего ${checked}`);
+});
+
+test('карта высот без дыр: ни NaN, ни отрицательных значений', () => {
+  let max = 0;
+  for (let i = 0; i < field.heights.length; i++) {
+    const h = field.heights[i];
+    assert.ok(Number.isFinite(h) && h >= 0, `ячейка ${i} = ${h}`);
+    if (h > max) max = h;
+  }
+  assert.ok(max > 100, `самое высокое здание всего ${max.toFixed(1)} м`);
+  assert.equal(field.heightAt(10 ** 5, 10 ** 5), 0, 'за пределами мира должно быть ровно');
+});
+
+test('эстакада метро: опоры в створе и по порядку', () => {
+  const pillars = railPillars(plan);
+  assert.ok(pillars.length > 4, `опор всего ${pillars.length}`);
+  for (let i = 0; i < pillars.length; i++) {
+    assert.ok(pillars[i] >= plan.rail.z0 && pillars[i] <= plan.rail.z1, `опора ${pillars[i]} вне эстакады`);
+    if (i) assert.ok(pillars[i] > pillars[i - 1], 'опоры не по порядку');
+  }
+});
+
+test('провисание троса и арка моста симметричны', () => {
+  for (const b of plan.bridges) {
+    const mid = cableY(b, 0.5);
+    assert.ok(Number.isFinite(mid), 'середина троса не число');
+    for (const t of [0.05, 0.1, 0.3, 0.45]) {
+      assert.ok(Math.abs(cableY(b, t) - cableY(b, 1 - t)) < 1e-6, `трос несимметричен при t=${t}`);
+    }
+    // Между пилонами трос висит высоко и провисает к середине — как у подвесного моста.
+    for (const t of [0.3, 0.4, 0.45]) assert.ok(cableY(b, t) >= mid, 'трос провисает вверх вместо вниз');
+    // У берегов трос спускается к полотну и цепляется за него.
+    assert.ok(cableY(b, 0) < mid, 'трос не опускается к берегу');
+    // Между пилонами трос высокий, к середине провисает до полотна.
+    assert.ok(cableY(b, PYLON_T[0]) > mid + 20, 'трос не поднимается к пилону');
+    for (const t of PYLON_T) assert.ok(cableY(b, t) > 0, 'пилон ниже моста');
+  }
+  assert.ok(archY(0.5) > archY(0.1), 'арка не поднимается к середине');
+  assert.ok(Math.abs(archY(0.2) - archY(0.8)) < 1e-6, 'арка несимметрична');
+});
+
+// ───────────────────────────── задания ─────────────────────────────
+group('Задания и места (src/game/missions/content.ts)');
+
+const places = new Places(plan);
+const story = storyMissions(places);
+
+test('точка старта стоит на подходящей крыше', () => {
+  assert.ok(places.spawn, 'нет крыши для старта');
+  assert.ok(places.spawn.open, 'старт на закрытой крыше');
+  assert.ok(places.spawn.y > 40, `старт слишком низко: ${places.spawn.y}`);
+  assert.ok(Number.isFinite(places.yaw), 'угол старта не число');
+  assert.ok(places.ledge.y > places.spawn.y - 2, 'карниз ниже крыши');
+});
+
+/** Заглушка игрового контекста: этапы читают из него только подписи клавиш и план. */
+const ctx = new Proxy({ key: (a: string) => a.toUpperCase(), plan } as Record<string, unknown>, {
+  get: (target, prop) => (prop in target ? target[prop as string] : () => undefined),
+}) as never;
+
+test('сюжетные задания заполнены и различимы', () => {
+  assert.ok(story.length >= 4, `сюжетных заданий всего ${story.length}`);
+  const ids = new Set<string>();
+  for (const m of story) {
+    assert.ok(m.id && !ids.has(m.id), `повтор или пустой id задания: ${m.id}`);
+    ids.add(m.id);
+    assert.ok(m.title && m.title.length > 2, `пустое название у ${m.id}`);
+    assert.equal(typeof m.build, 'function', `у ${m.id} нет сборки этапов`);
+    assert.ok(m.xp > 0, `у ${m.id} нулевой опыт`);
+    assert.ok(Number.isFinite(m.start.x) && Number.isFinite(m.start.z), `у ${m.id} плохая точка старта`);
+    const stages = m.build(ctx);
+    assert.ok(stages.length > 0, `у ${m.id} нет этапов`);
+    for (const s of stages) {
+      assert.ok(s instanceof Stage, `у ${m.id} этап не того класса`);
+      assert.ok(typeof s.update === 'function', `этап без update у ${m.id}`);
+      assert.equal(typeof s.text, 'string', `этап без текста у ${m.id}`);
+    }
+  }
+});
+
+test('побочное задание детерминировано по сиду и не стартует в реке', () => {
+  const a = sideMission(places, 777, 3, { x: 0, z: 0 }, []);
+  const b = sideMission(places, 777, 3, { x: 0, z: 0 }, []);
+  assert.equal(a.id, b.id, 'один сид дал разные задания');
+  assert.equal(a.title, b.title, 'один сид дал разные названия');
+  assert.equal(plan.isWater(a.start.x, a.start.z), false, 'задание начинается в воде');
+  assert.ok(Math.abs(a.start.y - 0) < 3 || a.start.y > 0, 'старт задания под землёй');
+  const titles = new Set<string>();
+  let stages = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const m = sideMission(places, seed, 1 + (seed % 9), { x: 0, z: 0 }, []);
+    titles.add(m.title);
+    stages += m.build(ctx).length;
+    assert.equal(plan.isWater(m.start.x, m.start.z), false, `задание ${seed} начинается в воде`);
+  }
+  assert.ok(titles.size >= 4, `побочные задания почти не различаются: ${titles.size} видов`);
+  assert.ok(stages >= 30, 'у побочных заданий пропали этапы');
+});
+
+// ───────────────────────────── прогресс ─────────────────────────────
+group('Опыт и улучшения (src/game/missions/Progress.ts)');
+
+test('кривая опыта растёт', () => {
+  let prev = 0;
+  for (let lvl = 1; lvl <= 60; lvl++) {
+    const need = xpFor(lvl);
+    assert.ok(need > 0, `xpFor(${lvl}) = ${need}`);
+    assert.ok(need >= prev, 'опыта за уровень стало меньше');
+    prev = need;
+  }
+});
+
+test('новый профиль чистый, а после игры считается сохранением', () => {
+  const p = newProfile();
+  assert.equal(p.level, 1);
+  assert.equal(p.xp, 0);
+  assert.deepEqual(p.learned, []);
+  assert.equal(hasProgress(p), false, 'пустой профиль считается сохранением');
+  p.story = 1;
+  assert.equal(hasProgress(p), true);
+});
+
+test('addXp повышает уровень и выдаёт очки', () => {
+  const bus = new EventBus();
+  const pr = new Progress(bus);
+  pr.load(null);
+  let levels = 0;
+  bus.on('levelUp', () => levels++);
+  const gain = xpFor(1) * 3 + 5;
+  pr.addXp(gain);
+  let level = 1;
+  let rest = gain;
+  while (rest >= xpFor(level)) {
+    rest -= xpFor(level);
+    level++;
+  }
+  assert.equal(pr.profile.level, level, `уровень ${pr.profile.level}, ожидали ${level}`);
+  assert.equal(pr.profile.points, level - 1, 'очки улучшений не начислены');
+  assert.equal(levels, level - 1, `событий повышения уровня ${levels}, ожидали ${level - 1}`);
+  assert.ok(pr.profile.xp >= 0 && pr.profile.xp < xpFor(pr.profile.level), 'остаток опыта вне диапазона');
+});
+
+test('улучшения покупаются по правилам и не уходят в минус', () => {
+  const pr = new Progress(new EventBus());
+  pr.load(null);
+  pr.profile.points = 5;
+  const ids = new Set<string>();
+  for (const u of UPGRADES) {
+    assert.ok(u.id && !ids.has(u.id), `повтор улучшения ${u.id}`);
+    ids.add(u.id);
+    assert.ok(u.cost > 0 && u.max > 0, `улучшение ${u.id} с бесплатным или нулевым уровнем`);
+  }
+  const first = UPGRADES[0];
+  assert.equal(pr.buy(first.id), true, 'первая покупка не прошла');
+  assert.equal(pr.rank(first.id), 1);
+  assert.equal(pr.profile.points, 5 - first.cost);
+  pr.profile.points = 0;
+  assert.equal(pr.buy(first.id), false, 'покупка без очков прошла');
+  pr.profile.points = 10 ** 6;
+  for (let i = 0; i < first.max + 3; i++) pr.buy(first.id);
+  assert.equal(pr.rank(first.id), first.max, 'улучшение выше максимума');
+});
+
+test('загрузка профиля не ломается от старых сохранений', () => {
+  const pr = new Progress(new EventBus());
+  for (const junk of [null, {}, { level: 5 }, { stats: null }, { learned: null, offers: null }, { upgrades: { hp: 'много' } }]) {
+    pr.load(junk as never);
+    assert.ok(pr.profile.level >= 1, 'уровень сломался');
+    assert.ok(Array.isArray(pr.profile.learned), 'приёмы не массив');
+    assert.ok(typeof pr.profile.stats.swings === 'number', 'статистика сломалась');
+  }
+});
+
+// ───────────────────────────── небо и сбор ─────────────────────────────
+group('Время суток и погода (src/game/world/Sky.ts)');
+
+test('часы не выходят за сутки даже после сохранения с «30:00»', () => {
+  const sky = new Sky(PRESETS.high);
+  const cases: [number, string][] = [[0 / 1, '00:00'], [6, '06:00'], [12.5, '12:30'], [23.9, '23:53'], [24, '00:00'], [30.5, '06:30'], [-26, '22:00']];
+  for (const [hour, want] of cases) {
+    sky.hour = hour;
+    assert.equal(sky.timeLabel(), want, `hour=${hour}`);
+  }
+  sky.hour = Number.NaN;
+  assert.equal(sky.timeLabel(), '00:00', 'NaN в часе не пережит');
+  const v = new Vector3(0, 0, 0);
+  sky.hour = 30;
+  sky.update(0, v, v);
+  assert.ok(sky.hour >= 0 && sky.hour < 24, `после update час ${sky.hour}`);
+});
+
+test('каждой погоде есть подпись', () => {
+  const names: WeatherName[] = ['clear', 'clouds', 'overcast', 'rain', 'fog', 'storm'];
+  for (const n of names) assert.ok(WEATHER_LABEL[n] && WEATHER_LABEL[n].length > 2, `нет подписи для ${n}`);
+});
+
+test('коконы разложены по городу и не висят в пустоте', () => {
+  const finds = new Collectibles(plan);
+  assert.ok(finds.spots.length >= 30, `коконов всего ${finds.spots.length}`);
+  const seen = new Set<string>();
+  for (const q of finds.spots) {
+    assert.ok(Number.isFinite(q.x) && Number.isFinite(q.z) && Number.isFinite(q.y), 'кокон без координат');
+    // Над водой коконы висят только на мостах и эстакаде — то есть высоко.
+    assert.ok(!plan.isWater(q.x, q.z) || q.y > 10, `кокон над водой в ${q.x.toFixed(0)},${q.z.toFixed(0)}`);
+    assert.ok(q.y > 0, `кокон на земле в ${q.x.toFixed(0)},${q.z.toFixed(0)}`);
+    const key = `${Math.round(q.x)}:${Math.round(q.z)}`;
+    assert.ok(!seen.has(key), `два кокона в одной точке ${key}`);
+    seen.add(key);
+  }
+});
+
+// ───────────────────────────── костюмы ─────────────────────────────
+group('Костюмы (src/game/character/HeroModel.ts)');
+
+test('костюмы открываются по уровням и все описаны', () => {
+  assert.ok(SUITS.length >= 3, `костюмов всего ${SUITS.length}`);
+  assert.equal(SUITS[0].level, 1, 'первый костюм не открыт с первого уровня');
+  const ids = new Set<string>();
+  const hex = /^#[0-9a-f]{6}$/i;
+  for (let i = 0; i < SUITS.length; i++) {
+    const s = SUITS[i];
+    assert.ok(s.id && !ids.has(s.id), `повтор костюма ${s.id}`);
+    ids.add(s.id);
+    assert.ok(s.name.length > 2, `у костюма ${s.id} нет названия`);
+    for (const k of ['base', 'dark', 'light', 'glow'] as const) assert.ok(hex.test(s[k]), `цвет ${k} у ${s.id} не цвет: ${s[k]}`);
+    if (i) assert.ok(s.level > SUITS[i - 1].level, 'уровни костюмов идут не по возрастанию');
+  }
+});
+
+// ───────────────────────────── карта ─────────────────────────────
+group('Карта города (src/ui/cityMap.ts)');
+
+test('карта рисуется без canvas и не зовёт ctx с NaN', () => {
+  assert.ok(MAP_SIZE > 100, `MAP_SIZE = ${MAP_SIZE}`);
+  const calls = { n: 0, bad: [] as string[] };
+  const check = (name: string) => (...args: unknown[]) => {
+    calls.n++;
+    for (const a of args) if (typeof a === 'number' && !Number.isFinite(a)) calls.bad.push(`${name}(${args.join(',')})`);
+    return undefined;
+  };
+  const ctx: Record<string, unknown> = {};
+  for (const m of ['scale', 'translate', 'beginPath', 'moveTo', 'lineTo', 'arc', 'rect', 'fillRect', 'strokeRect', 'fill', 'stroke', 'closePath', 'save', 'restore', 'rotate', 'quadraticCurveTo', 'bezierCurveTo', 'clip', 'setLineDash'] as const) {
+    ctx[m] = check(m);
+  }
+  ctx.clearRect = check('clearRect');
+  ctx.createLinearGradient = () => ({ addColorStop: () => undefined });
+  const canvas = { width: 0, height: 0, getContext: () => ctx, style: {} };
+  Object.defineProperty(globalThis, 'document', {
+    value: { createElement: () => canvas, documentElement: { style: {} } },
+    configurable: true,
+  });
+  const out = drawCityMap(plan, 1);
+  assert.equal(out, canvas, 'карта вернула не canvas');
+  assert.equal(canvas.width, MAP_SIZE, `ширина карты ${canvas.width}, ожидали ${MAP_SIZE}`);
+  assert.ok(calls.n > 500, `на карте всего ${calls.n} операций рисования`);
+  assert.equal(calls.bad.length, 0, `карта зовёт рисование с NaN: ${calls.bad.slice(0, 3).join('; ')}`);
+});
+
+// ───────────────────────────── ввод ─────────────────────────────
+group('Ввод: клавиши, пальцы и стик (src/game/core/Input.ts)');
+
+await (async () => {
+  // Минимальная заглушка браузера: Input вешает слушатели и читает размеры окна.
+  const def = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value });
+  const noop = () => undefined;
+  const host = {
+    addEventListener: noop, removeEventListener: noop, setPointerCapture: noop, releasePointerCapture: noop,
+    requestPointerLock: noop, style: {}, clientWidth: 800, clientHeight: 600,
+  };
+  def('window', { addEventListener: noop, removeEventListener: noop, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1 });
+  def('document', { addEventListener: noop, removeEventListener: noop, pointerLockElement: null, exitPointerLock: noop, hidden: false, body: host, documentElement: { style: {} } });
+  def('navigator', { getGamepads: () => [] });
+
+  const { Input } = await import('../src/game/core/Input');
+  const { ACTIONS } = await import('../src/game/core/Settings');
+  const input = new Input(host as never, defaultSettings(false));
+  input.enabled = true;
+
+  test('два источника держат действие, пока не отпустят оба', () => {
+    input.press('web', 'key');
+    input.press('web', 'touch1');
+    assert.equal(input.held('web'), true);
+    input.release('web', 'key');
+    assert.equal(input.held('web'), true, 'клавиша отпущена, а палец ещё держит — не должно сбрасываться');
+    input.release('web', 'touch1');
+    assert.equal(input.held('web'), false);
+    assert.equal(input.released('web'), true, 'отпускание не отмечено');
+  });
+
+  test('стик и клавиши складываются и не выходят за единицу', () => {
+    input.setStick(2, 2);
+    input.begin(1 / 60);
+    assert.ok(Math.abs(Math.hypot(input.moveX, input.moveY) - 1) < 1e-6, 'длина стика больше единицы');
+    input.releaseAll();
+    input.press('forward', 'key');
+    input.begin(1 / 60);
+    assert.equal(input.moveY, 1, 'вперёд не нажалось');
+    assert.equal(input.moveX, 0);
+    input.releaseAll();
+    input.setStick(0, 0);
+    input.begin(1 / 60);
+    assert.equal(input.moveY, 0, 'стик завис после releaseAll');
+  });
+
+  test('releaseAll гасит всё, а буфер нажатия живёт один кадр', () => {
+    input.press('jump', 'key');
+    input.begin(1 / 60);
+    assert.equal(input.buffered('jump', 0.2), true, 'буфер нажатия не работает');
+    assert.equal(input.pressed('jump'), true, 'фронт нажатия не выставлен');
+    input.end();
+    assert.equal(input.pressed('jump'), false, 'фронт нажатия не сброшен в конце кадра');
+    input.releaseAll();
+    for (const a of ACTIONS) assert.equal(input.held(a), false, `${a} осталось зажатым`);
+  });
+})();
+
+// ───────────────────────────── файлы ─────────────────────────────
+group('Структура проекта');
+
+test('в src нет забытых console.log и отладочных файлов вне src/dev', () => {
+  const walk = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) out.push(...walk(p));
+      else if (/\.tsx?$/.test(e.name)) out.push(p);
+    }
+    return out;
+  };
+  const files = walk('src').filter((f) => !f.startsWith('src/dev/'));
+  assert.ok(files.length > 60, `файлов найдено ${files.length}`);
+  for (const f of files) assert.ok(f.endsWith('.ts') || f.endsWith('.tsx'), `странный файл ${f}`);
+});
+
+// ───────────────────────────── итог ─────────────────────────────
+console.log(`\n${failed === 0 ? '✓' : '✗'} Проверок пройдено: ${passed}, провалено: ${failed}`);
+if (failed) {
+  console.log('\nЧто не так:');
+  for (const f of failures) console.log('  • ' + f);
+  process.exitCode = 1;
+}

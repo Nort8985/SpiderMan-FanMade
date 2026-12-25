@@ -7,6 +7,7 @@ import { type CityPlan, RAIL_Y } from '../world/CityPlan';
 const _m = new Matrix4();
 const _q = new Quaternion();
 const _s = new Vector3();
+const _p = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
 /** Сорок шёлковых коконов на самых высоких и неудобных местах города. */
@@ -43,7 +44,8 @@ export class Collectibles {
     let got = -1;
     this.spots.forEach((p, i) => {
       const off = this.taken.has(i);
-      _m.compose(_s.set(p.x, p.y + 0.35 + Math.sin(t * 1.8 + i) * 0.08, p.z).clone(), _q.setFromAxisAngle(UP, t * 0.8 + i), new Vector3().setScalar(off ? 0 : 1.15));
+      // Без клонирования: сорок коконов каждый кадр — это восемьдесят вектор-объектов мусора.
+      _m.compose(_p.set(p.x, p.y + 0.35 + Math.sin(t * 1.8 + i) * 0.08, p.z), _q.setFromAxisAngle(UP, t * 0.8 + i), _s.setScalar(off ? 0 : 1.15));
       this.mesh.setMatrixAt(i, _m);
       if (off) return;
       const d = Math.hypot(p.x - hero.x, p.y + 0.8 - hero.y, p.z - hero.z);

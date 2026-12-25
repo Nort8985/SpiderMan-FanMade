@@ -38,6 +38,9 @@ jobs:
       - name: Проверка типов
         run: npm run typecheck
 
+      - name: Самопроверка логики
+        run: npm test
+
       - name: Сборка одного файла
         run: npm run build
 

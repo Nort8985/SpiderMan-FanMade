@@ -21,7 +21,13 @@ export class HudDriver {
   private marks: HTMLElement[] = [];
   private bars: HTMLElement[] = [];
   private map: HTMLCanvasElement | null = null;
+  private mapCtx: CanvasRenderingContext2D | null = null;
   private mapT = 0;
+  /** Размер интерфейса и плотность пикселей: читаем при изменении окна, а не каждый кадр. */
+  private W = 0;
+  private H = 0;
+  private dpr = 1;
+  private watch: ResizeObserver | null = null;
   private zoom = 0.62;
   /** Готовая карта города: общая для мини-карты и большого экрана. */
   image: HTMLCanvasElement | null = null;
@@ -37,6 +43,13 @@ export class HudDriver {
   attach(root: HTMLElement): () => void {
     this.root = root;
     this.scale();
+    // Размер меняется и без события окна (поворот телефона, полноэкранный режим):
+    // пересчитываем кэш по факту, чтобы не читать геометрию в каждом кадре.
+    this.watch?.disconnect();
+    if (typeof ResizeObserver === 'function') {
+      this.watch = new ResizeObserver(() => this.scale());
+      this.watch.observe(root);
+    }
     this.el.clear();
     this.prev.clear();
     root.querySelectorAll<HTMLElement>('[data-h]').forEach((e) => this.el.set(e.dataset.h!, e));
@@ -57,7 +70,10 @@ export class HudDriver {
     this.marks = pool('mk', 12, '<i></i><b></b><s></s>');
     this.bars = pool('eb', 10, '<u></u><i></i><s></s>');
     return () => {
+      this.watch?.disconnect();
+      this.watch = null;
       this.root = null;
+      this.mapCtx = null;
       for (const m of [...this.marks, ...this.bars]) m.remove();
       this.marks = [];
       this.bars = [];
@@ -66,7 +82,12 @@ export class HudDriver {
 
   /** Интерфейс рассчитан на экран высотой 900 px и пропорционально сжимается на меньших. */
   scale() {
-    this.root?.style.setProperty('--hs', clamp(window.innerHeight / 900, 0.62, 1.25).toFixed(3));
+    const root = this.root;
+    if (!root) return;
+    root.style.setProperty('--hs', clamp(window.innerHeight / 900, 0.62, 1.25).toFixed(3));
+    this.W = root.clientWidth;
+    this.H = root.clientHeight;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
   }
 
   private put(key: string, prop: string, v: string) {
@@ -83,7 +104,8 @@ export class HudDriver {
   frame(dt: number) {
     const g = this.g;
     if (!this.root || g.mode !== 'play') return;
-    const p = g.player, W = this.root.clientWidth, H = this.root.clientHeight;
+    const p = g.player;
+    const W = this.W || (this.W = this.root.clientWidth), H = this.H || (this.H = this.root.clientHeight);
     this.put('hp', 'transform', `scaleX(${clamp(p.hp / p.mods.maxHp, 0, 1).toFixed(3)})`);
     this.put('hpn', 'text', String(Math.ceil(p.hp)));
     this.put('hpbox', '@data-low', p.hp / p.mods.maxHp < 0.3 ? '1' : '');
@@ -198,8 +220,11 @@ export class HudDriver {
   }
 
   private minimap() {
-    const g = this.g, c = this.map!, x = c.getContext('2d')!;
-    const px = Math.round(c.clientWidth * Math.min(2, window.devicePixelRatio || 1));
+    const g = this.g, c = this.map!;
+    const x = (this.mapCtx ??= c.getContext('2d')!);
+    // Мини-карта перерисовывается 24 раза в секунду, поэтому ширину полотна читаем здесь,
+    // а не в каждом кадре; контекст и плотность пикселей переиспользуются.
+    const px = Math.round(c.clientWidth * this.dpr);
     if (px < 10) return;
     if (c.width !== px) c.width = c.height = px;
     const img = this.mapImage(), k = img.width / MAP_SIZE, p = g.player;
