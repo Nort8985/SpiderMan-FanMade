@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#14101f" />
+    <meta name="description" content="Живой редактор паука-индикатора здоровья и шёлка: правь SVG и сразу видь результат." />
+    <meta name="apple-mobile-web-app-title" content="Паук-индикатор" />
+    <title>Паук-индикатор — живой редактор</title>
+    <style>
+      :root {
+        --ink: #14101f;
+        --plum: #2a1f45;
+        --silk: #f1e7d3;
+        --amber: #ffa62b;
+        --ember: #ff5a36;
+      }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; background: var(--ink); color: var(--silk); }
+      body {
+        font: 16px/1.45 -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+        padding: calc(12px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+          calc(28px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      h1 { margin: 0 0 4px; font-size: 24px; font-weight: 800; letter-spacing: -.01em; }
+      h1 span { color: var(--amber); }
+      p.lead { margin: 0 0 14px; color: #cbbfae; font-size: 14px; }
+      .card { background: #1d1730; border: 1px solid #322a4d; border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+      .label { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; color: #cbbfae; }
+      .label b { color: var(--silk); font-variant-numeric: tabular-nums; }
+
+      /* ── превью ── */
+      .preview { position: relative; display: grid; place-items: center; min-height: 150px; border-radius: 12px; overflow: hidden; transition: background .2s; }
+      .preview.sky { background: linear-gradient(#8fa6c9, #d9c4ad); }
+      .preview.night { background: linear-gradient(#101827, #2a2340); }
+      .preview.street { background: linear-gradient(#4a4a52, #2b2b33); }
+      .gauge { position: relative; width: 300px; height: 90px; max-width: 92vw; }
+      .gauge.phone { width: 190px; height: 57px; }
+      .gauge svg { display: block; width: 100%; height: 100%; }
+      .gauge-n {
+        position: absolute;
+        top: 36%;
+        transform: translateX(-50%);
+        font: 800 20px/1 "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--silk);
+      }
+      .gauge.phone .gauge-n { font-size: 14px; }
+      .gauge-n.left { left: var(--num-l, 41%); }
+      .gauge-n.right { left: var(--num-r, 59%); }
+      /* те же правила, что в игре */
+      .hp-fill { fill: var(--ember); transform-origin: var(--seam, 160px) 0; transition: transform .18s; }
+      .silk-fill { fill: #1a3fbf; transform-origin: var(--seam, 160px) 0; transition: transform .18s; }
+      .focus-fill { fill: var(--amber); transform-origin: 0 var(--head-y, 42px); transition: transform .2s; }
+      .seamline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgb(255 166 43 / .8); pointer-events: none; }
+      .badge { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 8px; font-size: 12px; background: rgb(20 16 31 / .6); color: var(--silk); }
+
+      /* ── управление ── */
+      input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; background: transparent; margin: 0; }
+      input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #3d3358; }
+      input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: var(--silk); border: 6px solid var(--amber); }
+      input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: #3d3358; }
+      input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--silk); border: 6px solid var(--amber); }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      button, .chip { font: inherit; font-weight: 700; border-radius: 10px; border: 1px solid #43386a; background: var(--plum); color: var(--silk); padding: 12px 14px; min-height: 48px; touch-action: manipulation; cursor: pointer; }
+      button:active { transform: scale(.97); }
+      button.primary { background: var(--amber); border-color: var(--amber); color: var(--ink); }
+      button.on { background: var(--amber); border-color: var(--amber); color: var(--ink); }
+      button.wide { width: 100%; }
+      textarea {
+        width: 100%; min-height: 300px; resize: vertical; padding: 10px; border-radius: 10px;
+        border: 1px solid #43386a; background: #120e1c; color: #e6dccb;
+        font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        white-space: pre-wrap; word-break: break-word; overflow: auto; tab-size: 2;
+      }
+      .status { font-size: 13px; margin-top: 8px; color: #cbbfae; }
+      .status.bad { color: var(--ember); }
+      .status.good { color: #7fe0c8; }
+      details { margin-top: 10px; }
+      summary { cursor: pointer; font-weight: 700; padding: 8px 0; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .num { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #cbbfae; }
+      .num input { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #43386a; background: #120e1c; color: var(--silk); width: 100%; }
+      .hint { font-size: 13px; color: #a99cb8; margin: 6px 0 0; }
+      code { background: #241c3b; padding: 1px 5px; border-radius: 5px; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <h1>Паук-<span>индикатор</span></h1>
+    <p class="lead">
+      Правь SVG снизу — превью сверху обновится сразу. Когда понравится, нажми «Скопировать код» и пришли
+      мне: я вставлю в игру. Правки сохраняются на этом телефоне.
+    </p>
+
+    <div class="card">
+      <div class="preview sky" id="preview">
+        <span class="badge" id="badge">как в игре</span>
+        <div class="gauge" id="gauge">
+          <div id="stage"></div>
+          <span class="gauge-n left" id="hpn">100</span>
+          <span class="gauge-n right" id="silkn">8</span>
+          <i class="seamline" id="seamline" hidden></i>
+        </div>
+      </div>
+      <div class="chips" style="margin-top: 10px">
+        <button type="button" data-bg="sky" class="on">Небо</button>
+        <button type="button" data-bg="night">Ночь</button>
+        <button type="button" data-bg="street">Улица</button>
+        <button type="button" id="phone">Как на телефоне</button>
+        <button type="button" id="seam">Показать середину</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label"><span>Здоровье</span><b id="hpv">100%</b></div>
+      <input type="range" id="hp" min="0" max="100" value="100" />
+      <div class="label"><span>Шёлк</span><b id="silkv">100%</b></div>
+      <input type="range" id="silk" min="0" max="100" value="100" />
+      <div class="label"><span>Сосредоточенность</span><b id="focusv">40%</b></div>
+      <input type="range" id="focus" min="0" max="100" value="40" />
+    </div>
+
+    <div class="card">
+      <div class="label"><span>Код индикатора</span><span class="status" id="status"></span></div>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="soft"></textarea>
+      <div class="chips" style="margin-top: 10px">
+        <button type="button" class="primary" id="copy">Скопировать код</button>
+        <button type="button" id="download">Скачать .svg</button>
+        <button type="button" id="reset">Как в игре</button>
+      </div>
+      <p class="hint">
+        Не обязательно рисовать «правильные» пути: можешь прислать хоть кривой набросок — я доведу.
+        Важно сохранить <code>class="hp-fill"</code>, <code>class="silk-fill"</code> и
+        <code>class="focus-fill"</code> у тех прямоугольников, которые показывают уровни, и
+        <code>clip-path</code> у групп.
+      </p>
+      <details>
+        <summary>Тонкая настройка</summary>
+        <div class="grid2" style="margin-top: 8px">
+          <label class="num">Середина тела, X<input type="number" id="seamv" min="0" max="320" step="1" value="160" /></label>
+          <label class="num">Низ головы, Y<input type="number" id="headY" min="0" max="96" step="1" value="42" /></label>
+          <label class="num">Цифра HP, % слева<input type="number" id="numL" min="0" max="100" step="0.5" value="41" /></label>
+          <label class="num">Цифра шёлка, % слева<input type="number" id="numR" min="0" max="100" step="0.5" value="59" /></label>
+          <label class="num">Максимум HP<input type="number" id="maxHp" min="1" max="999" step="1" value="100" /></label>
+          <label class="num">Максимум шёлка<input type="number" id="maxSilk" min="1" max="99" step="1" value="8" /></label>
+        </div>
+        <p class="hint">
+          «Середина тела» — по какой линии сходятся красное и синее (в игре 160 — центр кадра 320),
+          «низ головы» — откуда поднимается янтарная сосредоточенность.
+        </p>
+      </details>
+      <p class="status" id="saveinfo"></p>
+    </div>
+
+    <script>
+      const SEED = `<svg viewBox="0 0 320 96">
+  <defs>
+    <clipPath id="sp-body"><path d="M160 94 C126 70 108 56 108 46 C108 34 120 30 129 30 C141 30 155 38 160 46 C165 38 179 30 191 30 C200 30 212 34 212 46 C212 56 194 70 160 94 Z"/></clipPath>
+    <clipPath id="sp-head"><path d="M160 42 C148 34 140 30 140 24 C140 18 146 14 152 14 C156 14 159 17 160 20 C161 17 164 14 168 14 C174 14 180 18 180 24 C180 30 172 34 160 42 Z"/></clipPath>
+  </defs>
+  <g fill="none" stroke="#14101f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="miter" opacity=".8">
+    <path d="M192 36 216 12 262 6"/>
+    <path d="M206 46 240 26 300 20"/>
+    <path d="M208 62 244 62 300 72"/>
+    <path d="M196 80 230 86 262 94"/>
+    <path d="M176 28 186 17 195 21"/>
+    <path d="M128 36 104 12 58 6"/>
+    <path d="M114 46 80 26 20 20"/>
+    <path d="M112 62 76 62 20 72"/>
+    <path d="M124 80 90 86 58 94"/>
+    <path d="M144 28 134 17 125 21"/>
+  </g>
+  <g fill="#14101f" fill-opacity=".34" stroke="none">
+    <path d="M160 94 C126 70 108 56 108 46 C108 34 120 30 129 30 C141 30 155 38 160 46 C165 38 179 30 191 30 C200 30 212 34 212 46 C212 56 194 70 160 94 Z"/>
+    <path d="M160 42 C148 34 140 30 140 24 C140 18 146 14 152 14 C156 14 159 17 160 20 C161 17 164 14 168 14 C174 14 180 18 180 24 C180 30 172 34 160 42 Z"/>
+  </g>
+  <g clip-path="url(#sp-body)">
+    <rect class="hp-fill" data-h="hp" x="108" y="30" width="52" height="64"/>
+    <rect class="silk-fill" data-h="silk" x="160" y="30" width="52" height="64"/>
+  </g>
+  <g clip-path="url(#sp-head)" class="focus-box" data-h="focusbox">
+    <rect class="focus-fill" data-h="focus" x="140" y="14" width="40" height="28"/>
+  </g>
+  <g fill="none" stroke="#14101f" stroke-width="3.4" stroke-linejoin="round">
+    <path d="M160 94 C126 70 108 56 108 46 C108 34 120 30 129 30 C141 30 155 38 160 46 C165 38 179 30 191 30 C200 30 212 34 212 46 C212 56 194 70 160 94 Z"/>
+    <path d="M160 42 C148 34 140 30 140 24 C140 18 146 14 152 14 C156 14 159 17 160 20 C161 17 164 14 168 14 C174 14 180 18 180 24 C180 30 172 34 160 42 Z"/>
+  </g>
+</svg>`;
+
+      const KEY = 'gauge-lab-v1';
+      const $ = (id) => document.getElementById(id);
+      const stage = $('stage'), gauge = $('gauge'), preview = $('preview');
+
+      const state = {
+        code: SEED,
+        hp: 100,
+        silk: 100,
+        focus: 40,
+        seam: 160,
+        headY: 42,
+        numL: 41,
+        numR: 59,
+        maxHp: 100,
+        maxSilk: 8,
+        bg: 'sky',
+        phone: false,
+        line: false,
+      };
+
+      const load = () => {
+        try {
+          const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+          if (saved && typeof saved === 'object') Object.assign(state, saved);
+        } catch {
+          /* сохранение — необязательное */
+        }
+      };
+      const save = () => {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(state));
+          $('saveinfo').textContent = 'Сохранено на этом телефоне: ' + new Date().toLocaleTimeString('ru-RU');
+        } catch {
+          $('saveinfo').textContent = 'Браузер запретил сохранение — не закрывай вкладку, пока не скопируешь код.';
+        }
+      };
+
+      let pending = 0;
+      const apply = () => {
+        gauge.style.setProperty('--seam', state.seam + 'px');
+        gauge.style.setProperty('--head-y', state.headY + 'px');
+        gauge.style.setProperty('--num-l', state.numL + '%');
+        gauge.style.setProperty('--num-r', state.numR + '%');
+        gauge.classList.toggle('phone', state.phone);
+        preview.className = 'preview ' + state.bg;
+        $('seamline').hidden = !state.line;
+        $('seamline').style.left = (state.seam / 320) * 100 + '%';
+        $('hpn').textContent = String(Math.ceil((state.hp / 100) * state.maxHp));
+        $('silkn').textContent = String(Math.floor((state.silk / 100) * state.maxSilk));
+        $('hpv').textContent = Math.round(state.hp) + '%';
+        $('silkv').textContent = Math.round(state.silk) + '%';
+        $('focusv').textContent = Math.round(state.focus) + '%';
+        $('hp').value = state.hp;
+        $('silk').value = state.silk;
+        $('focus').value = state.focus;
+        $('seamv').value = state.seam;
+        $('headY').value = state.headY;
+        $('numL').value = state.numL;
+        $('numR').value = state.numR;
+        $('maxHp').value = state.maxHp;
+        $('maxSilk').value = state.maxSilk;
+        for (const b of document.querySelectorAll('[data-bg]')) b.classList.toggle('on', b.dataset.bg === state.bg);
+        $('phone').classList.toggle('on', state.phone);
+        $('seam').classList.toggle('on', state.line);
+        $('badge').textContent = state.phone ? 'как на телефоне' : 'как в игре';
+      };
+
+      /** Перерисовать SVG и применить уровни. */
+      const render = () => {
+        const code = state.code.trim();
+        // проверяем, что это разбираемый SVG
+        const doc = new DOMParser().parseFromString(code, 'image/svg+xml');
+        const err = doc.querySelector('parsererror');
+        const status = $('status');
+        if (err) {
+          status.className = 'status bad';
+          status.textContent = 'SVG не разбирается: ' + (err.textContent || '').split('\n')[1]?.slice(0, 80);
+        } else {
+          status.className = 'status good';
+          status.textContent = 'SVG валиден';
+        }
+        stage.innerHTML = code;
+        const svg = stage.querySelector('svg');
+        if (!svg) {
+          status.className = 'status bad';
+          status.textContent = 'не нашёл <svg>';
+          return;
+        }
+        svg.removeAttribute('width');
+        svg.removeAttribute('height');
+        const hp = stage.querySelector('.hp-fill, [data-h="hp"]');
+        const silk = stage.querySelector('.silk-fill, [data-h="silk"]');
+        const focus = stage.querySelector('.focus-fill, [data-h="focus"]');
+        if (hp) hp.style.transform = 'scaleX(' + state.hp / 100 + ')';
+        if (silk) silk.style.transform = 'scaleX(' + state.silk / 100 + ')';
+        if (focus) focus.style.transform = 'scaleY(' + state.focus / 100 + ')';
+        const missing = [!hp && 'hp', !silk && 'silk', !focus && 'focus'].filter(Boolean);
+        if (missing.length) status.textContent += ' · нет слоёв: ' + missing.join(', ');
+      };
+
+      const update = (repaint) => {
+        apply();
+        if (repaint) render();
+        clearTimeout(pending);
+        pending = setTimeout(save, 400);
+      };
+
+      // ── обработчики ──
+      $('code').addEventListener('input', (e) => {
+        state.code = e.target.value;
+        update(true);
+      });
+      for (const [id, key] of [
+        ['hp', 'hp'],
+        ['silk', 'silk'],
+        ['focus', 'focus'],
+      ]) {
+        $(id).addEventListener('input', (e) => {
+          state[key] = Number(e.target.value);
+          update(false);
+        });
+      }
+      for (const [id, key] of [
+        ['seamv', 'seam'],
+        ['headY', 'headY'],
+        ['numL', 'numL'],
+        ['numR', 'numR'],
+        ['maxHp', 'maxHp'],
+        ['maxSilk', 'maxSilk'],
+      ]) {
+        $(id).addEventListener('input', (e) => {
+          state[key] = Number(e.target.value) || 0;
+          update(false);
+        });
+      }
+      for (const b of document.querySelectorAll('[data-bg]')) {
+        b.addEventListener('click', () => {
+          state.bg = b.dataset.bg;
+          update(false);
+        });
+      }
+      $('phone').addEventListener('click', () => {
+        state.phone = !state.phone;
+        update(false);
+      });
+      $('seam').addEventListener('click', () => {
+        state.line = !state.line;
+        update(false);
+      });
+      $('reset').addEventListener('click', () => {
+        if (!confirm('Вернуть индикатор к версии из игры? Правки в поле кода пропадут.')) return;
+        state.code = SEED;
+        $('code').value = SEED;
+        update(true);
+      });
+      $('copy').addEventListener('click', async () => {
+        const payload =
+          '<!-- gauge: seam=' + state.seam + ' headY=' + state.headY + ' numL=' + state.numL + ' numR=' + state.numR + ' -->\n' +
+          state.code.trim();
+        try {
+          await navigator.clipboard.writeText(payload);
+          $('status').className = 'status good';
+          $('status').textContent = 'код скопирован — вставляй в чат';
+        } catch {
+          // Старый способ: временное поле вне экрана, код в редакторе не трогаем.
+          const ta = document.createElement('textarea');
+          ta.value = payload;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0';
+          document.body.appendChild(ta);
+          ta.select();
+          let ok = false;
+          try {
+            ok = document.execCommand('copy');
+          } catch {
+            ok = false;
+          }
+          document.body.removeChild(ta);
+          $('status').className = 'status ' + (ok ? 'good' : 'bad');
+          $('status').textContent = ok ? 'код скопирован — вставляй в чат' : 'не дал скопировать: выдели код в поле руками';
+        }
+      });
+      $('download').addEventListener('click', () => {
+        const blob = new Blob([state.code], { type: 'image/svg+xml' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'spider.svg';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      });
+
+      // ── старт ──
+      load();
+      $('code').value = state.code;
+      apply();
+      render();
+      save();
+    </script>
+  </body>
+</html>
