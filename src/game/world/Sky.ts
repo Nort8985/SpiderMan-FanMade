@@ -261,7 +261,9 @@ export class Sky {
   }
 
   update(dt: number, cam: Vector3, focus: Vector3) {
-    this.hour = (this.hour + dt * this.rate) % 24;
+    // Час приходит и из сохранения, и из настроек — приводим его к суткам,
+    // иначе свет и часы уезжают за 24:00.
+    this.hour = ((((Number.isFinite(this.hour) ? this.hour : 0) % 24) + 24) % 24 + dt * this.rate) % 24;
     if (this.autoWeather) {
       this.weatherT -= dt;
       if (this.weatherT <= 0) {
@@ -372,7 +374,9 @@ export class Sky {
   }
 
   timeLabel(): string {
-    const h = Math.floor(this.hour), m = Math.floor((this.hour - h) * 60);
+    const raw = Number.isFinite(this.hour) ? this.hour : 0;
+    const day = ((raw % 24) + 24) % 24;
+    const h = Math.floor(day), m = Math.floor((day - h) * 60) % 60;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 }

@@ -75,7 +75,10 @@ export class CityField {
 
   heightAt(x: number, z: number): number {
     const i = Math.floor(((x + SIZE / 2) / SIZE) * this.N), j = Math.floor(((z + SIZE / 2) / SIZE) * this.N);
-    return i < 0 || j < 0 || i >= this.N || j >= this.N ? 0 : this.heights[j * this.N + i];
+    if (i < 0 || j < 0 || i >= this.N || j >= this.N) return 0;
+    const h = this.heights[j * this.N + i];
+    // Пустая клетка или поле другого размера не должны протащить NaN в физику.
+    return Number.isFinite(h) ? h : 0;
   }
 
   /** Доля видимого неба на уровне земли. */

@@ -119,6 +119,40 @@ export function defaultSettings(touch: boolean): Settings {
   };
 }
 
+const QUALITIES: QualityName[] = ['low', 'medium', 'high', 'ultra'];
+const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
+
+/**
+ * Приводит сохранённые настройки в допустимый вид. Сохранение может прийти от
+ * старой версии игры или оказаться испорченным; без этой чистки непонятное
+ * качество графики или NaN в громкости ломают запуск и звук.
+ */
+function sanitize(s: Settings): Settings {
+  const num = (v: number, lo: number, hi: number, fallback: number) =>
+    Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  const g = s.graphics;
+  if (!['auto', ...QUALITIES].includes(g.quality)) g.quality = 'auto';
+  const c = s.controls;
+  c.mouseSensitivity = num(c.mouseSensitivity, 0.2, 3, 1);
+  c.touchSensitivity = num(c.touchSensitivity, 0.2, 3, 1);
+  c.gamepadSensitivity = num(c.gamepadSensitivity, 0.2, 3, 1);
+  c.swingAssist = num(c.swingAssist, 0, 1, 0.75);
+  c.buttonScale = num(c.buttonScale, 0.6, 1.6, 1);
+  for (const a of ACTIONS) {
+    const k = c.keys?.[a];
+    if (typeof k !== 'string' || !k) c.keys[a] = DEFAULT_KEYS[a];
+  }
+  const a = s.audio;
+  a.master = num(a.master, 0, 1, 0.8);
+  a.music = num(a.music, 0, 1, 0.55);
+  a.sfx = num(a.sfx, 0, 1, 0.9);
+  a.ambience = num(a.ambience, 0, 1, 0.6);
+  const p = s.gameplay;
+  p.dayMinutes = num(p.dayMinutes, 4, 120, 24);
+  if (!DIFFICULTIES.includes(p.difficulty)) p.difficulty = 'normal';
+  return s;
+}
+
 /** Аккуратно подмешивает сохранённые настройки, чтобы новые поля получали значения по умолчанию. */
 export function mergeSettings(base: Settings, saved: unknown): Settings {
   const out = structuredClone(base);
@@ -132,7 +166,7 @@ export function mergeSettings(base: Settings, saved: unknown): Settings {
     }
   };
   mix(out as unknown as Record<string, unknown>, saved);
-  return out;
+  return sanitize(out);
 }
 
 const KEY_NAMES: Record<string, string> = {
