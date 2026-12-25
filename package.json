@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:docs": "vite build --outDir .docs-build --emptyOutDir && cp .docs-build/index.html docs/index.html && rm -rf .docs-build",
+    "build:docs": "vite build --outDir .docs-build --emptyOutDir && cp .docs-build/index.html docs/index.html && cp .docs-build/spider.html docs/spider.html && rm -rf .docs-build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
