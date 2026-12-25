@@ -1,5 +1,22 @@
 export type QualityName = 'low' | 'medium' | 'high' | 'ultra';
 
+/** Сложность: множители здоровья и урона врагов, а также здоровья и лечения героя. */
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+export interface DifficultySpec {
+  name: string;
+  enemyHp: number;
+  enemyDmg: number;
+  hp: number;
+  regen: number;
+}
+
+export const DIFFICULTY: Record<Difficulty, DifficultySpec> = {
+  easy: { name: 'Лёгкая', enemyHp: 0.8, enemyDmg: 0.55, hp: 1.25, regen: 1.6 },
+  normal: { name: 'Обычная', enemyHp: 1, enemyDmg: 1, hp: 1, regen: 1 },
+  hard: { name: 'Сложная', enemyHp: 1.25, enemyDmg: 1.55, hp: 0.9, regen: 0.65 },
+};
+
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
   | 'jump' | 'sprint' | 'attack' | 'web' | 'webAlt'
@@ -70,12 +87,15 @@ export interface Settings {
     swingAssist: number;
     /** Удержание кнопки нити само перецепляет нити в верхней точке. */
     autoChain: boolean;
+    /** Геймпад: стики и кнопки по стандартной раскладке. */
+    gamepad: boolean;
+    gamepadSensitivity: number;
     vibration: boolean;
     buttonScale: number;
     keys: Record<Action, string>;
   };
   audio: { master: number; music: number; sfx: number; ambience: number };
-  gameplay: { hints: boolean; dayMinutes: number };
+  gameplay: { hints: boolean; dayMinutes: number; difficulty: Difficulty };
 }
 
 export function defaultSettings(touch: boolean): Settings {
@@ -88,12 +108,14 @@ export function defaultSettings(touch: boolean): Settings {
       autoCamera: true,
       swingAssist: 0.75,
       autoChain: touch,
+      gamepad: true,
+      gamepadSensitivity: 1,
       vibration: true,
       buttonScale: 1,
       keys: { ...DEFAULT_KEYS },
     },
     audio: { master: 0.8, music: 0.55, sfx: 0.9, ambience: 0.6 },
-    gameplay: { hints: true, dayMinutes: 24 },
+    gameplay: { hints: true, dayMinutes: 24, difficulty: 'normal' },
   };
 }
 

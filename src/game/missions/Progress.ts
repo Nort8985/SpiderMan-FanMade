@@ -1,4 +1,5 @@
 import type { EventBus } from '../core/Events';
+import { DIFFICULTY, type DifficultySpec } from '../core/Settings';
 import { SUITS } from '../character/HeroModel';
 import { BASE_MODS, type Player } from '../player/Player';
 
@@ -43,6 +44,8 @@ export const UPGRADES: Upgrade[] = [
 /** Опыт, уровни, улучшения и костюмы. */
 export class Progress {
   profile = newProfile();
+  /** Множители сложности: подмешиваются к улучшениям при каждом пересчёте. */
+  difficulty: DifficultySpec = DIFFICULTY.normal;
   private events: EventBus;
 
   constructor(events: EventBus) {
@@ -80,8 +83,8 @@ export class Progress {
 
   apply(p: Player) {
     const m = p.mods, r = (id: string) => this.rank(id);
-    m.maxHp = BASE_MODS.maxHp + r('vital') * 25;
-    m.regen = BASE_MODS.regen * (1 + r('mend') * 0.6);
+    m.maxHp = (BASE_MODS.maxHp + r('vital') * 25) * this.difficulty.hp;
+    m.regen = BASE_MODS.regen * (1 + r('mend') * 0.6) * this.difficulty.regen;
     m.damage = 1 + r('strike') * 0.15;
     m.focus = 1 + r('focus') * 0.25;
     m.swing = 1 + r('wing') * 0.08;
