@@ -10,6 +10,9 @@ const __dirname = path.dirname(__filename);
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Относительные пути: сборка работает и из корня домена, и из подпапки
+  // (например, https://user.github.io/repo/), и с локального диска.
+  base: "./",
   plugins: [react(), tailwindcss(), viteSingleFile()],
   // Дев-сервер слушает все интерфейсы и принимает запросы с любого хоста,
   // чтобы сборку можно было открывать через туннели и превью-домены.
