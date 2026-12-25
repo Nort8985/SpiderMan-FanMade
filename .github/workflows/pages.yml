@@ -1,0 +1,110 @@
+name: Публикация игры на GitHub Pages
+
+# Собирает игру в один HTML-файл и публикует её на GitHub Pages.
+# Требуется один раз включить Pages: Settings → Pages → Source → GitHub Actions
+# (или «Deploy from a branch» → main /docs — тогда публикуется готовый docs/index.html).
+# Создать сайт Pages из workflow нельзя: это операция уровня администратора репозитория.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Сборка
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.pages.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci --no-audit --no-fund
+
+      - name: Проверка типов
+        run: npm run typecheck
+
+      - name: Сборка одного файла
+        run: npm run build
+
+      - name: Размер сборки
+        run: ls -lh dist/index.html
+
+      - name: Готовая игра (артефакт)
+        uses: actions/upload-artifact@v4
+        with:
+          name: spider-man-single-file
+          path: dist/index.html
+          if-no-files-found: error
+
+      - name: Проверить настройки GitHub Pages
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mode="none"
+          if gh api "repos/$REPO/pages" > pages.json 2>/dev/null; then
+            mode=$(jq -r '.build_type // "legacy"' pages.json)
+            echo "Pages включён, режим: $mode"
+          else
+            echo "Pages ещё не включён"
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          if [ "$mode" != "workflow" ]; then
+            {
+              echo "### GitHub Pages не публикуется из Actions"
+              echo ""
+              if [ "$mode" = "none" ]; then
+                echo "Pages ещё не включён для этого репозитория."
+              else
+                echo "Pages включён в режиме «Deploy from a branch» ($mode), поэтому игру уже отдаёт ветка."
+              fi
+              echo ""
+              echo "Чтобы игра открывалась по ссылке, владельцу репозитория нужно один раз выбрать"
+              echo "**Settings → Pages → Build and deployment → Source → GitHub Actions**."
+              echo "Никакой workflow не может создать сайт Pages сам — это операция администратора."
+              echo ""
+              echo "Сборка при этом прошла успешно: игра доступна как артефакт **spider-man-single-file**."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=GitHub Pages::Сборка готова, но Pages не настроен на публикацию из Actions. См. Summary."
+          fi
+
+      - name: Подготовить артефакт Pages
+        if: steps.pages.outputs.mode == 'workflow'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Публикация
+    needs: build
+    if: needs.build.outputs.mode == 'workflow'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Включить Pages
+        uses: actions/configure-pages@v5
+
+      - name: Развернуть
+        id: deploy
+        uses: actions/deploy-pages@v4
