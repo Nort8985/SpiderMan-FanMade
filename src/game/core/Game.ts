@@ -10,7 +10,7 @@ import { EnemyManager } from '../enemies/EnemyManager';
 import { Beacons } from '../missions/Beacons';
 import { Collectibles } from '../missions/Collectibles';
 import { MissionDirector } from '../missions/MissionDirector';
-import { type Profile, Progress } from '../missions/Progress';
+import { hasProgress, type Profile, Progress } from '../missions/Progress';
 import type { Ctx, Prompt } from '../missions/stages';
 import { MobileControls } from '../mobile/MobileControls';
 import { Crowd } from '../npc/Crowd';
@@ -99,6 +99,8 @@ export class Game {
   private disposers: (() => void)[] = [];
   /** Кадров отрисовано: нужно автотестам. */
   frames = 0;
+  /** Освоенные приёмы (обучение): переживают перезапуск игры. */
+  private learned = new Set<string>();
 
   static async create(canvas: HTMLCanvasElement, touch: boolean, load: (p: number, t: string) => void): Promise<Game> {
     const save = new SaveSystem();
@@ -164,12 +166,13 @@ export class Game {
     const ctx: Ctx = {
       player: this.player, enemies: this.enemies, combat: this.combat, crowd: this.crowd, traffic: this.traffic, plan: o.plan, phys: o.phys, events: this.events, input: this.input, fx: this.fx, sfx: this.audio, beacons: this.beacons,
       key: (a) => (this.touch ? `«${TOUCH_NAMES[a]}»` : `[${keyLabel(this.settings.controls.keys[a])}]`),
+      learned: this.learned,
     };
     this.missions = new MissionDirector(ctx, this.progress);
     this.missions.onSave = () => void this.persist(false);
     this.hud = new HudDriver(this);
     this.scene.add(this.world.group, this.hero.root, this.web.group, this.fx.group, this.traffic.group, this.trains.mesh, ...this.crowd.mesh.meshes, this.enemies.group, this.beacons.group, this.finds.mesh, this.halos.points);
-    ui.set({ hasSave: !!o.profile && (o.profile.story > 0 || o.profile.stats.time > 20), touch: o.touch });
+    ui.set({ hasSave: !!o.profile && hasProgress(o.profile), touch: o.touch });
     this.wire(o.canvas);
     this.applySettings(false);
   }
@@ -338,7 +341,7 @@ export class Game {
       this.audio.music.mood = 'menu';
       this.audio.music.muffle(false);
     }
-    ui.set({ screen: 'menu', back: 'menu', tracker: null, prompt: null, dialogue: null, banner: null, hint: null, combo: 0, boss: null, hasSave: this.progress.profile.stats.time > 20 || ui.get().hasSave });
+    ui.set({ screen: 'menu', back: 'menu', tracker: null, prompt: null, dialogue: null, banner: null, hint: null, combo: 0, boss: null, hasSave: hasProgress(this.progress.profile) || ui.get().hasSave });
   }
 
   /**
@@ -383,6 +386,8 @@ export class Game {
     this.progress.difficulty = DIFFICULTY[this.settings.gameplay.difficulty] ?? DIFFICULTY.normal;
     this.scaleEnemies();
     this.progress.apply(p);
+    // Приёмы прошлой сессии живут в профиле (learned), а не в наборе текущего забега.
+    p.flags.clear();
     p.hp = p.mods.maxHp;
     this.web.silk = this.web.maxSilk;
     this.finds.load(f.cocoons);
@@ -395,14 +400,23 @@ export class Game {
     this.world.sky.autoWeather = true;
     this.cam.snap(p);
     this.combat.focus = 0;
-    this.missions.reset();
+    // Освоенные приёмы и те же побочные задания, что были в прошлой сессии.
+    this.learned.clear();
+    for (const id of f.learned) this.learned.add(id);
+    this.missions.reset(f.offers);
     this.fade = 1;
     this.mode = 'play';
-    this.saveT = 40;
+    this.saveT = 20;
     ui.set({ hasSave: true });
     this.resume();
-    if (f.story === 0) this.missions.start(this.missions.story[0]);
-    else toast({ title: 'С возвращением', text: 'Метки заданий горят над городом', kind: 'story' });
+    if (f.mission && this.missions.resume(f.mission)) {
+      // Продолжаем ровно тот этап, на котором игрок остановился.
+      toast({ title: 'Задание продолжается', text: `${f.mission.title}: этап ${f.mission.stage + 1}`, kind: 'story' });
+    } else if (f.story === 0) {
+      this.missions.start(this.missions.story[0]);
+    } else {
+      toast({ title: 'С возвращением', text: 'Метки заданий горят над городом', kind: 'story' });
+    }
   }
 
   resume() {
@@ -431,7 +445,10 @@ export class Game {
 
   async persist(manual: boolean) {
     const p = this.player, f = this.progress.profile;
-    if (p.grounded && p.hp > 0 && !this.missions.active && this.plan.isWater(p.pos.x, p.pos.z) === false) {
+    const solid = p.grounded || p.state.name === 'crawl';
+    // Во время задания позицию тоже пишем: при загрузке игрок окажется там же,
+    // а этап восстановится по контрольной точке.
+    if (p.hp > 0 && this.plan.isWater(p.pos.x, p.pos.z) === false && (solid || this.missions.active)) {
       f.pos = [p.pos.x, p.pos.y, p.pos.z];
       f.yaw = p.yaw;
     }
@@ -440,6 +457,11 @@ export class Game {
     f.stats.distance += p.distance;
     p.distance = 0;
     f.cocoons = [...this.finds.taken];
+    // Обучение, контрольная точка задания и состав побочных заданий.
+    f.learned = [...new Set([...f.learned, ...this.learned, ...p.flags])];
+    f.mission = this.missions.checkpoint();
+    f.offers = this.missions.describeOffers();
+    f.savedAt = Date.now();
     const ok = await this.save.set('profile', f);
     if (manual) toast({ title: ok ? 'Прогресс сохранён' : 'Не удалось сохранить: браузер запретил хранилище', kind: ok ? 'good' : 'bad' });
     this.events.emit('saved', { manual });
@@ -653,8 +675,8 @@ export class Game {
     this.tips();
 
     this.saveT -= dt;
-    if (this.saveT <= 0 && p.grounded && !this.missions.active) {
-      this.saveT = 45;
+    if (this.saveT <= 0) {
+      this.saveT = 20;
       void this.persist(false);
     }
   }

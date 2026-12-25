@@ -50,6 +50,7 @@ export function MainMenu({ game }: { game: Game }) {
   useUi((s) => s.rev);
   const [sure, setSure] = useState(false);
   const p = game.progress.profile;
+  const cp = p.mission;
   const go = (fresh: boolean) => {
     if (touch) void goFullscreen(true);
     game.start(fresh);
@@ -67,7 +68,7 @@ export function MainMenu({ game }: { game: Game }) {
         <p className="mt-2 max-w-md text-sm text-silk/60">Не связан с Marvel и не является лицензированным продуктом.</p>
         <ThreadMenu className="mt-[4vh]">
           {hasSave && !sure && (
-            <ThreadItem primary onClick={click(() => go(false))} note={`Уровень ${p.level}, ${p.story} из 7 глав`}>Продолжить</ThreadItem>
+            <ThreadItem primary onClick={click(() => go(false))} note={cp ? `${cp.title}: этап ${cp.stage + 1}` : `Уровень ${p.level}, ${p.story} из 7 глав`}>Продолжить</ThreadItem>
           )}
           {sure ? (
             <>
@@ -105,6 +106,8 @@ export function PauseMenu({ game }: { game: Game }) {
     ['Спасено людей', String(s.rescued)],
     ['Коконы', `${game.finds.taken.size} из ${game.finds.spots.length}`],
   ];
+  // Активное задание переживает перезапуск: показываем, где игрок остановился.
+  if (p.mission) facts.unshift(['Задание', `${p.mission.title}: этап ${p.mission.stage + 1}`]);
   return (
     <div className="menu menu-dim">
       <div className="menu-col">

@@ -29,6 +29,8 @@ export interface Ctx {
   beacons: Beacons;
   /** Подпись клавиши или кнопки для действия. */
   key: (a: 'web' | 'webAlt' | 'jump' | 'sprint' | 'attack' | 'special' | 'dodge' | 'interact' | 'forward') => string;
+  /** Приёмы, освоенные в прошлых сессиях: их не спрашиваем заново. */
+  learned: Set<string>;
 }
 
 export interface Waypoint { pos: Vector3; label: string; kind: 'goal' | 'enemy' | 'civ' | 'ring' | 'item' }
@@ -76,6 +78,16 @@ export abstract class Stage {
   boss(): Enemy | null {
     return null;
   }
+  /** Этап уже выполнен сразу после входа: диалоги повторять не нужно. */
+  ready(): boolean {
+    return false;
+  }
+  /** Состояние этапа для сохранения (по умолчанию — ничего). */
+  saveState(): unknown {
+    return null;
+  }
+  /** Восстановление состояния этапа после загрузки; вызывается после enter(). */
+  loadState(_s: unknown): void {}
   protected clock(dt: number): boolean {
     if (this.timeLeft === null) return false;
     this.timeLeft -= dt;
@@ -120,6 +132,9 @@ export class LearnStage extends Stage {
   enter(c: Ctx) {
     super.enter(c);
     for (const s of this.steps) c.player.flags.delete(s.flag);
+    // Освоенное в прошлых сессиях проходим сразу: после перезапуска игра
+    // не просит заново «нажмите рывок», если игрок это уже делал.
+    while (this.i < this.steps.length && c.learned.has(this.steps[this.i].flag)) this.i++;
   }
   update(dt: number): Result {
     const { player, sfx } = this.c;
@@ -131,12 +146,24 @@ export class LearnStage extends Stage {
     if (player.flags.has(s.flag)) {
       this.i++;
       this.t = 0;
+      this.c.learned.add(s.flag);
       sfx.play('checkpoint', { vol: 0.7 });
     }
     return this.i >= this.steps.length ? 'done' : 'run';
   }
   prompt(): Prompt | null {
     return this.t > 25 ? { label: 'Пропустить приём', run: () => { this.i++; this.t = 0; } } : null;
+  }
+  ready(): boolean {
+    // Все приёмы этого этапа уже освоены — заставку не повторяем.
+    return this.i >= this.steps.length;
+  }
+  saveState(): unknown {
+    return { i: this.i };
+  }
+  loadState(s: unknown): void {
+    const v = (s as { i?: number } | null)?.i;
+    if (typeof v === 'number') this.i = Math.max(0, Math.min(this.steps.length, Math.round(v)));
   }
 }
 
@@ -187,6 +214,16 @@ export class RingsStage extends Stage {
   }
   waypoints(): Waypoint[] {
     return this.pts[this.i] ? [{ pos: this.pts[this.i], label: 'Кольцо', kind: 'ring' }] : [];
+  }
+  saveState(): unknown {
+    return { i: this.i, elapsed: this.elapsed };
+  }
+  loadState(s: unknown): void {
+    const v = s as { i?: number; elapsed?: number } | null;
+    if (typeof v?.i === 'number') this.i = Math.max(0, Math.min(this.pts.length, Math.round(v.i)));
+    if (typeof v?.elapsed === 'number') this.elapsed = Math.max(0, v.elapsed);
+    // Точка отсчёта для проверки «проскочил ли кольцо» — там, где игрок появился.
+    if (this.c) this.last.copy(this.c.player.pos);
   }
 }
 
@@ -373,6 +410,23 @@ export class RescueStage extends Stage {
     if (this.held) return [{ pos: this.safe, label: 'Безопасное место', kind: 'goal' }];
     return this.civs.filter((q) => !q.safe).map((q) => ({ pos: _v3(q.c), label: 'Человек', kind: 'civ' }));
   }
+  saveState(): unknown {
+    return { saved: this.saved };
+  }
+  loadState(s: unknown): void {
+    const v = (s as { saved?: number } | null)?.saved;
+    if (typeof v !== 'number') return;
+    const n = Math.max(0, Math.min(this.civs.length, Math.round(v)));
+    // Уже спасённые стоят у безопасного места и не считаются «на крыше».
+    for (let k = 0; k < n; k++) {
+      const q = this.civs[k];
+      q.safe = true;
+      q.c.x = this.safe.x;
+      q.c.z = this.safe.z;
+      q.c.anim = 'wave';
+    }
+    this.saved = n;
+  }
   exit() {
     this.c.player.carrying = false;
     const list = this.civs.map((q) => q.c), crowd = this.c.crowd;
@@ -442,6 +496,14 @@ export class SearchStage extends Stage {
     for (const s of this.spots) c.addScaledVector(s, 1 / this.spots.length);
     return this.c.player.pos.distanceTo(c) > 70 ? [{ pos: c, label: 'Район поиска', kind: 'item' }] : [];
   }
+  saveState(): unknown {
+    return { found: this.found, hot: [...this.hot] };
+  }
+  loadState(s: unknown): void {
+    const v = s as { found?: number; hot?: number[] } | null;
+    if (typeof v?.found === 'number') this.found = Math.max(0, Math.round(v.found));
+    if (Array.isArray(v?.hot)) this.hot = v.hot.filter((i) => typeof i === 'number' && i >= 0 && i < this.spots.length);
+  }
 }
 
 /** Удержать точку: враги волнами идут ломать генератор. */
@@ -497,6 +559,14 @@ export class DefendStage extends Stage {
   waypoints(): Waypoint[] {
     return [{ pos: _t.copy(this.pos).setY(this.pos.y + 2.8).clone(), label: 'Генератор', kind: 'goal' }, ...this.foes.filter((e) => e.active && !e.out).map((e) => ({ pos: e.pos, label: '', kind: 'enemy' as const }))];
   }
+  saveState(): unknown {
+    return { wave: this.wave, hp: this.hp };
+  }
+  loadState(s: unknown): void {
+    const v = s as { wave?: number; hp?: number } | null;
+    if (typeof v?.hp === 'number') this.hp = Math.max(1, Math.min(100, v.hp));
+    if (typeof v?.wave === 'number') this.wave = Math.max(0, Math.min(this.waves.length, Math.round(v.wave)));
+  }
   exit() {
     for (const e of this.foes) if (e.active && !e.out) e.despawn();
   }
@@ -541,6 +611,16 @@ export class BossStage extends Stage {
   }
   boss() {
     return this.foe;
+  }
+  saveState(): unknown {
+    const b = this.foe;
+    return { stage: this.stage, hp: b ? b.hp / Math.max(1, b.spec.hp * this.c.enemies.hpScale) : 1 };
+  }
+  loadState(s: unknown): void {
+    const v = s as { stage?: number; hp?: number } | null;
+    if (typeof v?.stage === 'number') this.stage = Math.max(0, Math.min(2, Math.round(v.stage)));
+    const b = this.foe;
+    if (b && typeof v?.hp === 'number') b.hp = Math.max(1, Math.min(b.spec.hp * this.c.enemies.hpScale, v.hp * b.spec.hp * this.c.enemies.hpScale));
   }
   waypoints(): Waypoint[] {
     return [this.foe!, ...this.adds].filter((e) => e.active && !e.out).map((e) => ({ pos: e.pos, label: e.type === 'boss' ? 'Жернов' : '', kind: 'enemy' }));

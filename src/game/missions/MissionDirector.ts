@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { TINT } from './Beacons';
 import { type MissionDef, Places, sideMission, storyMissions } from './content';
-import type { Progress } from './Progress';
+import type { MissionCheckpoint, OfferSeed, Progress } from './Progress';
 import { type Ctx, type Prompt, RescueStage, RingsStage, type Stage, type Waypoint } from './stages';
 
 export interface Tracker { title: string; tag: string; text: string; detail: string; time: number | null }
@@ -22,6 +22,8 @@ export class MissionDirector {
   private queue: { who: string; text: string }[] = [];
   private talkT = 0;
   private seed = 1;
+  /** С чем создано каждое побочное задание: по этим данным его можно воссоздать после загрузки. */
+  private made = new Map<string, OfferSeed>();
   private retryT = 0;
   onSave: (() => void) | null = null;
 
@@ -32,15 +34,55 @@ export class MissionDirector {
     this.story = storyMissions(this.places);
   }
 
-  /** Подготовка после загрузки профиля. */
-  reset() {
+  /** Подготовка после загрузки профиля; offers — сохранённые побочные задания. */
+  reset(offers: OfferSeed[] = []) {
     this.stop();
     this.side = [];
+    this.made.clear();
     this.failed = null;
     this.pin = null;
     this.queue = [];
     this.seed = 1 + this.progress.profile.side * 3;
+    for (const o of offers) {
+      this.addSide(o.seed, o.near);
+      this.seed = Math.max(this.seed, o.seed + 1);
+    }
     this.fill();
+  }
+
+  /** Побочное задание с заданным зерном и точкой генерации — то же, что было в прошлой сессии. */
+  private addSide(seed: number, near: [number, number]) {
+    const busy = this.offers.map((m) => m.start);
+    const at = new Vector3(near[0], 0, near[1]);
+    const m = sideMission(this.places, seed, this.progress.profile.level, at, busy);
+    this.made.set(m.id, { seed, near });
+    this.side.push(m);
+  }
+
+  /** Параметры побочных заданий для сохранения. */
+  describeOffers(): OfferSeed[] {
+    const out: OfferSeed[] = [];
+    for (const m of this.side) {
+      const made = this.made.get(m.id);
+      if (made) out.push({ seed: made.seed, near: [made.near[0], made.near[1]] });
+    }
+    return out;
+  }
+
+  /** Где остановилось активное задание, включая состояние этапа (null — задание не идёт). */
+  checkpoint(): MissionCheckpoint | null {
+    const a = this.active;
+    if (!a) return null;
+    const s = a.stages[a.i];
+    return { id: a.def.id, title: a.def.title, stage: a.i, timeLeft: s.timeLeft, data: s.saveState() };
+  }
+
+  /** Продолжить сохранённое задание с того же этапа. */
+  resume(cp: MissionCheckpoint): boolean {
+    const def = [...this.story, ...this.side].find((m) => m.id === cp.id);
+    if (!def) return false;
+    this.start(def, cp.stage, cp);
+    return true;
   }
 
   get nextStory(): MissionDef | null {
@@ -55,27 +97,50 @@ export class MissionDirector {
   private fill() {
     while (this.side.length < SIDE_SLOTS) {
       const busy = this.offers.map((m) => m.start);
-      const m = sideMission(this.places, this.seed++, this.progress.profile.level, this.c.player.pos, busy);
+      const pos = this.c.player.pos;
+      const seed = this.seed++;
+      const m = sideMission(this.places, seed, this.progress.profile.level, pos, busy);
+      this.made.set(m.id, { seed, near: [pos.x, pos.z] });
       this.side.push(m);
     }
   }
 
-  start(def: MissionDef) {
+  /** Запуск задания; from > 0 пропускает уже пройденные этапы (загрузка сохранения). */
+  start(def: MissionDef, from = 0, saved?: MissionCheckpoint) {
     this.stop();
     this.failed = null;
     this.queue = [];
     this.talkT = 0;
-    this.active = { def, stages: def.build(this.c), i: 0, time: 0 };
+    const stages = def.build(this.c);
+    const i = Math.max(0, Math.min(from, stages.length - 1));
+    this.active = { def, stages, i, time: 0 };
+    // Пропущенные этапы «проживаем» без диалогов: их enter/exit выставляют
+    // внутреннее состояние (точка старта колец, флаги обучения), но не мешают игроку.
+    for (let k = 0; k < i; k++) {
+      stages[k].enter(this.c);
+      stages[k].exit();
+    }
     this.c.events.emit('missionStart', { id: def.id, title: def.title });
     this.c.sfx.play('notify');
     this.enter();
+    // Внутреннее состояние этапа: сколько колец пройдено, шаг обучения, волны обороны.
+    if (saved) {
+      const stage = stages[i];
+      if (typeof saved.timeLeft === 'number') stage.timeLeft = saved.timeLeft;
+      stage.loadState(saved.data);
+    }
+    if (i > 0) {
+      this.c.events.emit('notify', { title: 'Задание продолжено', text: `${def.title}: этап ${i + 1} из ${stages.length}`, kind: 'good' });
+    }
+    this.onSave?.();
   }
 
   private enter() {
     const a = this.active!;
     const s = a.stages[a.i];
     s.enter(this.c);
-    for (const [who, text] of s.say) this.queue.push({ who, text });
+    // То, что игрок уже прошёл (освоенные приёмы), не проговариваем заново.
+    if (!s.ready()) for (const [who, text] of s.say) this.queue.push({ who, text });
   }
 
   /** Прерывает текущее задание без награды. */
@@ -96,6 +161,7 @@ export class MissionDirector {
     this.c.sfx.play('failMission');
     this.c.events.emit('missionEnd', { id: a.def.id, title: a.def.title, success: false, xp: 0 });
     this.c.events.emit('notify', { title: why, text: 'Можно сразу попробовать ещё раз', kind: 'bad' });
+    this.onSave?.();
   }
 
   private complete() {
@@ -151,6 +217,8 @@ export class MissionDirector {
         else {
           c.sfx.play('checkpoint');
           this.enter();
+          // Новая контрольная точка: этап пройден, его можно не повторять.
+          this.onSave?.();
         }
       }
       return;
