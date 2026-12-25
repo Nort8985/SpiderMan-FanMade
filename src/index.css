@@ -160,11 +160,11 @@
   .dialogue b { margin-right: .5em; color: var(--color-amber); }
   .gauge-box { position: absolute; left: 50%; bottom: 14px; width: 300px; transform: translateX(-50%); text-align: center; }
   .gauge { position: relative; height: 90px; }
-  .gauge-n { position: absolute; top: 57%; font: 800 25px/1 var(--font-display); font-variant-numeric: tabular-nums; }
-  .hp-fill { fill: #e10600; transform-origin: 152px 0; transition: transform .18s; }
+  .gauge-n { position: absolute; top: 36%; transform: translateX(-50%); font: 800 20px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+  .hp-fill { fill: #e10600; transform-origin: 160px 0; transition: transform .18s; }
   .gauge[data-low="1"] .hp-fill { fill: var(--color-ember); animation: beat .7s infinite alternate; }
-  .silk-fill { fill: #1a3fbf; transform-origin: 168px 0; }
-  .focus-fill { fill: var(--color-amber); transform-origin: 0 82px; transition: transform .2s; }
+  .silk-fill { fill: #1a3fbf; transform-origin: 160px 0; }
+  .focus-fill { fill: var(--color-amber); transform-origin: 0 42px; transition: transform .2s; }
   .focus-box[data-full="1"] .focus-fill { animation: beat .4s infinite alternate; }
   .speed { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin-top: -3px; }
   .speed b { min-width: 1.6em; text-align: right; font: 900 36px/1 var(--font-display); font-variant-numeric: tabular-nums; }
@@ -226,7 +226,7 @@
   .hud-touch .timer { font-size: 23px; }
   .hud-touch .gauge-box { width: 190px; bottom: auto; top: 6px; left: 56%; }
   .hud-touch .gauge { height: 57px; }
-  .hud-touch .gauge-n { font-size: 17px; }
+  .hud-touch .gauge-n { font-size: 14px; }
   .hud-touch .speed b { font-size: 24px; }
   .hud-touch .speed span { font-size: 13px; }
   .hud-touch .speed i { display: none; }
