@@ -11,6 +11,9 @@ export function MapScreen({ game }: { game: Game }) {
   const back = useUi((s) => s.back);
   const ref = useRef<HTMLCanvasElement>(null);
   const [pick, setPick] = useState<MissionDef | null>(null);
+  // Метка живёт и в игре, и в состоянии экрана: без этого React не узнаёт,
+  // что её поставили тапом по карте, и кнопка «Лететь к метке» не появляется.
+  const [pin, setPin] = useState<Vector3 | null>(() => (game.missions.pin ? game.missions.pin.clone() : null));
   const view = useRef({ x: game.player.pos.x, z: game.player.pos.z, k: 1.1 });
   const redraw = useRef<() => void>(() => {});
   const close = () => (back === 'pause' ? ui.set({ screen: 'pause' }) : game.resume());
@@ -129,10 +132,13 @@ export function MapScreen({ game }: { game: Game }) {
       const r = c.getBoundingClientRect();
       const x = (e.clientX - r.left - r.width / 2) / v.k + v.x, z = (e.clientY - r.top - r.height / 2) / v.k + v.z;
       const near = game.missions.active ? null : game.missions.offers.map((m) => ({ m, d: Math.hypot(m.start.x - x, m.start.z - z) * v.k })).sort((a, b) => a.d - b.d)[0];
-      if (near && near.d < 26) setPick(near.m);
+      // На сенсорном экране палец крупнее курсора — увеличиваем радиус попадания.
+      if (near && near.d < (game.touch ? 40 : 26)) setPick(near.m);
       else {
         const old = game.missions.pin;
-        game.missions.pin = old && Math.hypot(old.x - x, old.z - z) * v.k < 20 ? null : new Vector3(x, game.world.field.heightAt(x, z) + 2, z);
+        const next = old && Math.hypot(old.x - x, old.z - z) * v.k < 20 ? null : new Vector3(x, game.world.field.heightAt(x, z) + 2, z);
+        game.missions.pin = next;
+        setPin(next ? next.clone() : null);
         setPick(null);
       }
       game.audio.play('ui');
@@ -167,43 +173,60 @@ export function MapScreen({ game }: { game: Game }) {
     game.audio.play('ui');
     redraw.current();
   };
+  const setGamePin = (p: Vector3 | null) => {
+    game.missions.pin = p ? p.clone() : null;
+    setPin(p ? p.clone() : null);
+  };
+  const markMission = () => {
+    if (!pick) return;
+    setGamePin(pick.start.clone().setY(pick.start.y + 2));
+    game.audio.play('notify');
+    close();
+  };
+  const flyNow = () => {
+    if (!pick || !game.travelTo(pick.start.x, pick.start.z)) return;
+    game.audio.play('success');
+    close();
+  };
+  const flyToPin = () => {
+    if (!pin || !game.travelTo(pin.x, pin.z)) return;
+    setGamePin(null);
+    game.audio.play('success');
+    close();
+  };
   return (
     <Sheet title="Меридиан" onClose={close} wide>
       <div className="map">
         <canvas ref={ref} />
-        <aside>
-          {game.missions.active && <p className="px-1 text-lg">Идёт задание «{game.missions.active.def.title}». Другие откроются после него.</p>}
-          {list.map((m) => (
-            <button key={m.id} type="button" onClick={() => show(m)} className={m === pick ? 'job job-on' : 'job'} data-story={m.kind === 'story' ? '1' : ''}>
-              <small>{m.tag}</small>
-              <b>{m.title}</b>
-              {m === pick && <em>{m.brief}</em>}
-            </button>
-          ))}
-          {pick && (
-            <>
-              <button type="button" className="chip chip-on mt-3 w-full py-3" onClick={() => {
-                game.missions.pin = pick.start.clone().setY(pick.start.y + 2);
-                game.audio.play('notify');
-                close();
-              }}>Поставить метку и лететь</button>
-              <button type="button" className="chip mt-2 w-full py-3" onClick={() => {
-                if (!game.travelTo(pick.start.x, pick.start.z)) return;
-                game.audio.play('success');
-                close();
-              }}>Лететь сразу</button>
-            </>
+        <div className="map-side">
+          <div className="map-list">
+            {game.missions.active && <p className="px-1 text-lg">Идёт задание «{game.missions.active.def.title}». Другие откроются после него.</p>}
+            {list.map((m) => (
+              <button key={m.id} type="button" onClick={() => show(m)} className={m === pick ? 'job job-on' : 'job'} data-story={m.kind === 'story' ? '1' : ''}>
+                <small>{m.tag}</small>
+                <b>{m.title}</b>
+                {m === pick && <em>{m.brief}</em>}
+              </button>
+            ))}
+            {!game.missions.active && (
+              <p className="px-1 pt-2 text-sm leading-snug text-silk/55">
+                Тап по карте ставит метку. «Лететь сразу» переносит героя к выбранной точке, если он не занят заданием.
+              </p>
+            )}
+          </div>
+          {!game.missions.active && (pick || pin) && (
+            <div className="map-actions">
+              {pick ? (
+                <>
+                  <button type="button" className="chip chip-on w-full py-3" onClick={markMission}>Поставить метку и лететь</button>
+                  <button type="button" className="chip w-full py-3" onClick={flyNow}>Лететь сразу</button>
+                </>
+              ) : (
+                <button type="button" className="chip chip-on w-full py-3" onClick={flyToPin}>Лететь к метке</button>
+              )}
+            </div>
           )}
-          {!pick && !game.missions.active && game.missions.pin && (
-            <button type="button" className="chip mt-3 w-full py-3" onClick={() => {
-              const p = game.missions.pin!;
-              if (!game.travelTo(p.x, p.z)) return;
-              game.missions.pin = null;
-              game.audio.play('success');
-              close();
-            }}>Лететь к метке</button>
-          )}
-        </aside>
+        </div>
       </div>
     </Sheet>
   );
