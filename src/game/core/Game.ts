@@ -30,7 +30,7 @@ import { World } from '../world/World';
 import { EventBus } from './Events';
 import { Input } from './Input';
 import { damp, lenXZ, saturate, smoothstep } from './math';
-import { defaultSettings, keyLabel, mergeSettings, type QualityName, type Settings } from './Settings';
+import { defaultSettings, DIFFICULTY, keyLabel, mergeSettings, type QualityName, type Settings } from './Settings';
 
 const TOUCH_NAMES: Record<string, string> = { web: 'НИТЬ', webAlt: 'РЫВОК', jump: 'ПРЫЖОК', sprint: 'БЕГ', attack: 'УДАР', special: 'ШЁЛК', dodge: 'УКЛОН', interact: 'ДЕЙСТВИЕ', forward: 'джойстик' };
 const ORDER: QualityName[] = ['low', 'medium', 'high', 'ultra'];
@@ -142,6 +142,8 @@ export class Game {
     this.world = o.world;
     this.input = new Input(o.canvas, o.settings);
     this.input.isTouch = o.touch;
+    this.input.pad.onConnect = (name) => toast({ title: 'Геймпад подключён', text: `${name}: RT — нить, LT — рывок, A — прыжок`, kind: 'good' });
+    this.input.pad.onDisconnect = () => toast({ title: 'Геймпад отключён', text: 'Управление вернулось к клавиатуре', kind: 'info' });
     this.mobile = new MobileControls(this.input, o.settings);
     this.audio = new AudioEngine(o.settings);
     this.fx = new FxSystem(o.preset.particles);
@@ -286,8 +288,23 @@ export class Game {
     this.pipe.speedFx = s.graphics.speedFx;
     this.world.sky.rate = 24 / (Math.max(4, s.gameplay.dayMinutes) * 60);
     this.audio.applyVolumes();
+    const diff = DIFFICULTY[s.gameplay.difficulty] ?? DIFFICULTY.normal;
+    if (this.progress.difficulty !== diff) {
+      // Сложность меняют из паузы — пересчитываем героя и масштабы врагов сразу.
+      this.progress.difficulty = diff;
+      this.progress.apply(this.player);
+      this.scaleEnemies();
+    }
     ui.bump();
     if (persist) void this.save.set('settings', s);
+  }
+
+  /** Масштаб врагов: сложность и уровень героя. */
+  private scaleEnemies() {
+    const f = this.progress.profile;
+    const diff = DIFFICULTY[this.settings.gameplay.difficulty] ?? DIFFICULTY.normal;
+    this.enemies.hpScale = (1 + (f.level - 1) * 0.07) * diff.enemyHp;
+    this.enemies.dmgScale = (1 + (f.level - 1) * 0.045) * diff.enemyDmg;
   }
 
   wearSuit(id: string) {
@@ -324,6 +341,33 @@ export class Game {
     ui.set({ screen: 'menu', back: 'menu', tracker: null, prompt: null, dialogue: null, banner: null, hint: null, combo: 0, boss: null, hasSave: this.progress.profile.stats.time > 20 || ui.get().hasSave });
   }
 
+  /**
+   * Быстрое перемещение по карте: ставит героя на поверхность в выбранной точке.
+   * Во время задания недоступно, чтобы нельзя было проскочить этап.
+   */
+  travelTo(x: number, z: number): boolean {
+    if (this.mode === 'menu') return false;
+    if (this.missions.active) {
+      toast({ title: 'Идёт задание', text: 'Быстрое перемещение работает между заданиями', kind: 'info' });
+      return false;
+    }
+    if (this.plan.isWater(x, z)) {
+      toast({ title: 'Туда не долететь', text: 'В этой точке река', kind: 'bad' });
+      return false;
+    }
+    const p = this.player;
+    const y = this.world.field.heightAt(x, z);
+    p.teleport(x, y + STAND + 1.2, z);
+    // Дать физике усадить героя на поверхность, пока экран ещё закрыт затемнением.
+    for (let i = 0; i < 40 && p.state.name !== 'ground'; i++) p.update(1 / 60);
+    p.perched = false;
+    this.cam.snap(p);
+    this.fade = 1;
+    this.resume();
+    toast({ title: 'На месте', text: 'Герой перелетел по карте', kind: 'info' });
+    return true;
+  }
+
   private placeStanding(x: number, y: number, z: number, yaw: number) {
     const p = this.player;
     p.teleport(x, y + STAND + 0.08, z, yaw);
@@ -336,8 +380,8 @@ export class Game {
     this.audio.unlock();
     if (fresh) this.progress.load(null);
     const p = this.player, f = this.progress.profile;
-    this.enemies.hpScale = 1 + (f.level - 1) * 0.07;
-    this.enemies.dmgScale = 1 + (f.level - 1) * 0.045;
+    this.progress.difficulty = DIFFICULTY[this.settings.gameplay.difficulty] ?? DIFFICULTY.normal;
+    this.scaleEnemies();
     this.progress.apply(p);
     p.hp = p.mods.maxHp;
     this.web.silk = this.web.maxSilk;

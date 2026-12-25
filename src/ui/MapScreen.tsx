@@ -181,11 +181,27 @@ export function MapScreen({ game }: { game: Game }) {
             </button>
           ))}
           {pick && (
-            <button type="button" className="chip chip-on mt-3 w-full py-3" onClick={() => {
-              game.missions.pin = pick.start.clone().setY(pick.start.y + 2);
-              game.audio.play('notify');
+            <>
+              <button type="button" className="chip chip-on mt-3 w-full py-3" onClick={() => {
+                game.missions.pin = pick.start.clone().setY(pick.start.y + 2);
+                game.audio.play('notify');
+                close();
+              }}>Поставить метку и лететь</button>
+              <button type="button" className="chip mt-2 w-full py-3" onClick={() => {
+                if (!game.travelTo(pick.start.x, pick.start.z)) return;
+                game.audio.play('success');
+                close();
+              }}>Лететь сразу</button>
+            </>
+          )}
+          {!pick && !game.missions.active && game.missions.pin && (
+            <button type="button" className="chip mt-3 w-full py-3" onClick={() => {
+              const p = game.missions.pin!;
+              if (!game.travelTo(p.x, p.z)) return;
+              game.missions.pin = null;
+              game.audio.play('success');
               close();
-            }}>Поставить метку и лететь</button>
+            }}>Лететь к метке</button>
           )}
         </aside>
       </div>

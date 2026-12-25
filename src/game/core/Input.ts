@@ -1,3 +1,4 @@
+import { GamepadReader } from './Gamepad';
 import { clamp } from './math';
 import { ACTIONS, type Action, type Settings } from './Settings';
 
@@ -11,7 +12,7 @@ interface Button {
 }
 
 /**
- * Единый ввод: клавиатура, мышь и сенсорные кнопки сводятся к действиям.
+ * Единый ввод: клавиатура, мышь, сенсорные кнопки и геймпад сводятся к действиям.
  * Игровая логика не знает, откуда пришло нажатие.
  */
 export class Input {
@@ -26,12 +27,19 @@ export class Input {
   lastLook = -10;
   now = 0;
   isTouch = false;
+  /** Геймпад опрашивается каждый кадр — см. Gamepad.ts. */
+  readonly pad = new GamepadReader();
   onLockLost: (() => void) | null = null;
   onPauseKey: (() => void) | null = null;
 
   private buttons = {} as Record<Action, Button>;
   private stickX = 0;
   private stickY = 0;
+  /** Стик геймпада за текущий кадр. */
+  private padX = 0;
+  private padY = 0;
+  /** Действия, которые держит геймпад: нужны, чтобы ловить отпускания. */
+  private padHeld = new Set<Action>();
   private accX = 0;
   private accY = 0;
   private accZoom = 0;
@@ -160,6 +168,8 @@ export class Input {
   }
 
   releaseAll() {
+    this.padHeld.clear();
+    this.pad.releaseAll();
     for (const a of ACTIONS) {
       const b = this.buttons[a];
       b.holds.clear();
@@ -203,11 +213,44 @@ export class Input {
     this.buttons[a].pressed = false;
   }
 
+  /** Перевод геймпада в те же действия, что приходят с клавиатуры и мыши. */
+  private applyPad(dt: number) {
+    this.padX = this.padY = 0;
+    const s = this.settings.controls.gamepad ? this.pad.poll() : null;
+    if (!s) {
+      this.releasePad();
+      return;
+    }
+    const [lx, ly] = GamepadReader.look(s, this.settings, dt);
+    if (lx !== 0 || ly !== 0) this.addLook(lx, ly);
+    this.padX = s.moveX;
+    this.padY = s.moveY;
+    const held = new Set<Action>(s.held);
+    for (const a of this.padHeld) if (!held.has(a)) this.release(a, 'pad');
+    for (const a of s.held) {
+      if (this.padHeld.has(a)) continue;
+      this.press(a, 'pad');
+      // Пауза — событие, а не состояние: срабатывает по фронту нажатия.
+      if (a === 'pause') this.onPauseKey?.();
+    }
+    this.padHeld = held;
+  }
+
+  /** Отпускает всё, что держал геймпад (отключили, выключили в настройках, открылось меню). */
+  private releasePad() {
+    for (const a of this.padHeld) this.release(a, 'pad');
+    this.padHeld.clear();
+    // Держим состояние ридера свежим: иначе после паузы «зажатая» кнопка сработает как новая.
+    this.pad.poll();
+  }
+
   /** Вызывается в начале кадра. */
   begin(dt: number) {
     this.now += dt;
-    let x = this.stickX;
-    let y = this.stickY;
+    if (this.enabled) this.applyPad(dt);
+    else this.releasePad();
+    let x = this.stickX + this.padX;
+    let y = this.stickY + this.padY;
     if (this.held('forward')) y += 1;
     if (this.held('back')) y -= 1;
     if (this.held('right')) x += 1;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SUITS } from '../game/character/HeroModel';
 import type { Game } from '../game/core/Game';
-import { ACTION_LABELS, ACTIONS, type Action, DEFAULT_KEYS, keyLabel, type QualityName } from '../game/core/Settings';
+import { ACTION_LABELS, ACTIONS, type Action, DEFAULT_KEYS, DIFFICULTY, type Difficulty, keyLabel, type QualityName } from '../game/core/Settings';
 import { UPGRADES, xpFor } from '../game/missions/Progress';
 import { goFullscreen, toggleFullscreen } from '../game/mobile/MobileControls';
 import { cn } from '../utils/cn';
@@ -130,7 +130,7 @@ export function PauseMenu({ game }: { game: Game }) {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-type Tab = 'graphics' | 'controls' | 'keys' | 'audio';
+type Tab = 'graphics' | 'controls' | 'game' | 'keys' | 'audio';
 
 export function SettingsScreen({ game }: { game: Game }) {
   useUi((s) => s.rev);
@@ -183,7 +183,8 @@ export function SettingsScreen({ game }: { game: Game }) {
     };
   }, [bind, game, s]);
 
-  const tabs: [Tab, string][] = [['graphics', 'Графика'], ['controls', 'Управление'], ...(touch ? [] : ([['keys', 'Клавиши']] as [Tab, string][])), ['audio', 'Звук']];
+  const tabs: [Tab, string][] = [['graphics', 'Графика'], ['controls', 'Управление'], ['game', 'Игра'], ...(touch ? [] : ([['keys', 'Клавиши']] as [Tab, string][])), ['audio', 'Звук']];
+  const pad = game.input.pad.connected;
   const Q: Record<QualityName, string> = { low: 'низкое', medium: 'среднее', high: 'высокое', ultra: 'предельное' };
   return (
     <Sheet title="Настройки" onClose={close}>
@@ -200,7 +201,6 @@ export function SettingsScreen({ game }: { game: Game }) {
           <Toggle label="Эффекты скорости" note="Размытие краёв, струи ветра, угол обзора" value={s.graphics.speedFx} onChange={(v) => upd(() => (s.graphics.speedFx = v))} />
           <Toggle label="Тряска камеры" value={s.graphics.cameraShake} onChange={(v) => upd(() => (s.graphics.cameraShake = v))} />
           <Toggle label="Счётчик кадров" value={s.graphics.showFps} onChange={(v) => upd(() => (s.graphics.showFps = v))} />
-          <Slider label="Длина суток" value={s.gameplay.dayMinutes} min={6} max={60} step={2} format={(v) => `${v} мин`} onChange={(v) => upd(() => (s.gameplay.dayMinutes = v))} />
         </div>
       )}
       {tab === 'controls' && (
@@ -214,9 +214,23 @@ export function SettingsScreen({ game }: { game: Game }) {
           <Toggle label="Камера сама следует за полётом" value={s.controls.autoCamera} onChange={(v) => upd(() => (s.controls.autoCamera = v))} />
           <Slider label="Помощь в полёте" value={s.controls.swingAssist} min={0} max={1} step={0.05} format={pct} onChange={(v) => upd(() => (s.controls.swingAssist = v))} />
           <Toggle label="Автоматическая цепочка нитей" note="Удерживайте кнопку нити: герой сам отпускает и цепляется снова" value={s.controls.autoChain} onChange={(v) => upd(() => (s.controls.autoChain = v))} />
-          <Toggle label="Подсказки" value={s.gameplay.hints} onChange={(v) => upd(() => (s.gameplay.hints = v))} />
+          {s.controls.gamepad && <Slider label="Чувствительность стика" value={s.controls.gamepadSensitivity} min={0.3} max={2.5} step={0.05} onChange={(v) => upd(() => (s.controls.gamepadSensitivity = v))} />}
+          <Toggle
+            label="Геймпад"
+            value={s.controls.gamepad}
+            note={s.controls.gamepad ? (pad ? `Подключён: ${game.input.pad.name || 'геймпад'}` : 'Подключите геймпад и нажмите любую кнопку') : 'Стики и кнопки по стандартной раскладке'}
+            onChange={(v) => upd(() => (s.controls.gamepad = v))}
+          />
           {touch && <Slider label="Размер кнопок" value={s.controls.buttonScale} min={0.8} max={1.35} step={0.05} format={pct} onChange={(v) => upd(() => (s.controls.buttonScale = v))} />}
           {touch && <Toggle label="Вибрация" value={s.controls.vibration} onChange={(v) => upd(() => (s.controls.vibration = v))} />}
+        </div>
+      )}
+      {tab === 'game' && (
+        <div className="rows">
+          <Choice label="Сложность" value={s.gameplay.difficulty} options={(['easy', 'normal', 'hard'] as Difficulty[]).map((d) => [d, DIFFICULTY[d].name] as [Difficulty, string])} onChange={(v) => upd(() => (s.gameplay.difficulty = v))} />
+          <p className="-mt-2 px-1 text-sm text-silk/60">Меняется на лету: здоровье героя и урон врагов пересчитываются сразу.</p>
+          <Slider label="Длина суток" value={s.gameplay.dayMinutes} min={6} max={60} step={2} format={(v) => `${v} мин`} onChange={(v) => upd(() => (s.gameplay.dayMinutes = v))} />
+          <Toggle label="Подсказки" value={s.gameplay.hints} onChange={(v) => upd(() => (s.gameplay.hints = v))} />
         </div>
       )}
       {tab === 'keys' && (
@@ -329,6 +343,14 @@ export function HelpScreen({ game }: { game: Game }) {
           </div>
         ))}
       </div>
+      {game.input.pad.connected && (
+        <p className="pb-8 text-sm leading-relaxed text-silk/70">
+          <b className="text-amber">Геймпад:</b> левый стик — движение, правый — камера, RT — нить (удерживать),
+          LT — рывок, A — прыжок, B — уклонение, X — удар, Y — шёлк, LB/RB — нить левой и правой рукой,
+          L3 — бег по стенам, R3 — улучшения, Back — карта, Start — пауза. Чувствительность стика
+          настраивается в «Управлении».
+        </p>
+      )}
     </Sheet>
   );
 }
