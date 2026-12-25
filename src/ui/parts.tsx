@@ -15,15 +15,28 @@ export function ThreadItem({ children, onClick, note, primary }: { children: Rea
   );
 }
 
+/**
+ * Знак игры — паук на нити: восемь лап, головогрудь с глазами, брюшко.
+ * Та же геометрия, что у favicon, поэтому иконка в браузере и знак в интерфейсе совпадают.
+ */
 export function SpiderMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 48" className={className} aria-hidden="true">
-      <g fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M32 14c-8 6-14 4-20-2M32 16c-6 8-8 14-4 22M32 14c8 6 14 4 20-2M32 16c6 8 8 14 4 22" />
-        <path d="M30 20c-10 2-16 8-18 16M34 20c10 2 16 8 18 16M30 26c-9 4-12 10-12 16M34 26c9 4 12 10 12 16" />
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true" fill="currentColor">
+      <path d="M32 0V19" stroke="currentColor" strokeOpacity=".45" strokeWidth="2.2" fill="none" />
+      <g fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round">
+        <path d="M27 23 18 15 11 17" />
+        <path d="M26 27 15 25 9 29" />
+        <path d="M27 31 17 35 12 40" />
+        <path d="M29 34 22 42 21 49" />
+        <path d="M37 23 46 15 53 17" />
+        <path d="M38 27 49 25 55 29" />
+        <path d="M37 31 47 35 52 40" />
+        <path d="M35 34 42 42 43 49" />
       </g>
-      <ellipse cx="32" cy="22" rx="5" ry="7" fill="currentColor" />
-      <circle cx="32" cy="13" r="3.2" fill="currentColor" />
+      <ellipse cx="32" cy="40" rx="10" ry="12" />
+      <circle cx="32" cy="25" r="7" />
+      <circle cx="29.3" cy="24" r="1.5" fill="#14101f" />
+      <circle cx="34.7" cy="24" r="1.5" fill="#14101f" />
     </svg>
   );
 }

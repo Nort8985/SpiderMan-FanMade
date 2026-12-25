@@ -25,7 +25,7 @@ export function LoadingScreen() {
   const text = useUi((s) => s.loadText);
   return (
     <div className="loading">
-      <SpiderMark className="mb-8 h-12 w-16 text-amber" />
+      <SpiderMark className="mb-8 h-14 w-14 text-amber" />
       <h1 className="title">Человек-паук</h1>
       <div className="spool"><i style={{ transform: `scaleX(${load})` }} /></div>
       <p>{text || 'Загрузка'}</p>
@@ -204,6 +204,13 @@ export function SettingsScreen({ game }: { game: Game }) {
           <Toggle label="Эффекты скорости" note="Размытие краёв, струи ветра, угол обзора" value={s.graphics.speedFx} onChange={(v) => upd(() => (s.graphics.speedFx = v))} />
           <Toggle label="Тряска камеры" value={s.graphics.cameraShake} onChange={(v) => upd(() => (s.graphics.cameraShake = v))} />
           <Toggle label="Счётчик кадров" value={s.graphics.showFps} onChange={(v) => upd(() => (s.graphics.showFps = v))} />
+          {touch && (
+            <p className="pt-3 text-[15px] leading-snug opacity-70">
+              На телефоне пресеты применяются в облегчённом виде: меньше людей, машин, дождя и частиц,
+              без сглаживания MSAA и интерьеров за стеклом, плотность пикселей до 1.25.
+              Если кадры проседают, игра сама снижает разрешение, а затем и пресет.
+            </p>
+          )}
         </div>
       )}
       {tab === 'controls' && (
