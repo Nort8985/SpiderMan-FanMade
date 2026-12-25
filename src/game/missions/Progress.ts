@@ -3,8 +3,25 @@ import { DIFFICULTY, type DifficultySpec } from '../core/Settings';
 import { SUITS } from '../character/HeroModel';
 import { BASE_MODS, type Player } from '../player/Player';
 
+/** Незавершённое задание: возобновляем с этого этапа. */
+export interface MissionCheckpoint {
+  id: string;
+  title: string;
+  stage: number;
+  /** Остаток времени этапа, с (null — без ограничения). */
+  timeLeft?: number | null;
+  /** Внутреннее состояние этапа: кольца, поиск, волны, шаг обучения. */
+  data?: unknown;
+}
+
+/** Параметры, с которыми было создано побочное задание: по ним его можно воссоздать. */
+export interface OfferSeed {
+  seed: number;
+  near: [number, number];
+}
+
 export interface Profile {
-  version: 1;
+  version: 2;
   xp: number;
   level: number;
   points: number;
@@ -19,12 +36,24 @@ export interface Profile {
   hour: number;
   best: Record<string, number>;
   stats: { time: number; distance: number; swings: number; ko: number; webbed: number; rescued: number; topSpeed: number };
+  /** Освоенные приёмы: после перезапуска их не спрашиваем заново. */
+  learned: string[];
+  /** Активное задание и этап, на котором игрок остановился. */
+  mission: MissionCheckpoint | null;
+  /** Побочные задания, лежавшие в городе, — чтобы после загрузки они были те же. */
+  offers: OfferSeed[];
+  /** Время последнего сохранения, мс. */
+  savedAt: number;
 }
 
 export const newProfile = (): Profile => ({
-  version: 1, xp: 0, level: 1, points: 0, upgrades: {}, suit: SUITS[0].id, story: 0, side: 0, cocoons: [], pos: null, yaw: 0, hour: 17.1, best: {},
+  version: 2, xp: 0, level: 1, points: 0, upgrades: {}, suit: SUITS[0].id, story: 0, side: 0, cocoons: [], pos: null, yaw: 0, hour: 17.1, best: {},
   stats: { time: 0, distance: 0, swings: 0, ko: 0, webbed: 0, rescued: 0, topSpeed: 0 },
+  learned: [], mission: null, offers: [], savedAt: 0,
 });
+
+/** Есть ли что продолжать: глава, обучение, незавершённое задание или статистика. */
+export const hasProgress = (p: Profile) => p.story > 0 || p.stats.time > 20 || !!p.mission || p.learned.length > 0 || p.savedAt > 0;
 
 /** Опыт, нужный для перехода с уровня на следующий. */
 export const xpFor = (level: number) => 120 + (level - 1) * 80;
@@ -54,7 +83,19 @@ export class Progress {
 
   load(p: Partial<Profile> | null) {
     const base = newProfile();
-    this.profile = p ? { ...base, ...p, stats: { ...base.stats, ...p.stats }, upgrades: { ...p.upgrades }, best: { ...p.best }, cocoons: [...(p.cocoons ?? [])] } : base;
+    this.profile = p
+      ? {
+          ...base,
+          ...p,
+          stats: { ...base.stats, ...p.stats },
+          upgrades: { ...p.upgrades },
+          best: { ...p.best },
+          cocoons: [...(p.cocoons ?? [])],
+          learned: [...(p.learned ?? [])],
+          offers: [...(p.offers ?? [])],
+          mission: p.mission ?? null,
+        }
+      : base;
   }
 
   addXp(n: number) {
