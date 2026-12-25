@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#14101f" />
-    <meta name="description" content="Живой редактор паука-индикатора здоровья и шёлка: правь SVG и сразу видь результат." />
+    <meta name="description" content="Живой редактор паука-индикатора: тяни лапы и части пальцем, правь SVG и сразу видь результат." />
     <meta name="apple-mobile-web-app-title" content="Паук-индикатор" />
     <title>Паук-индикатор — живой редактор</title>
     <style>
@@ -32,16 +32,19 @@
       .label b { color: var(--silk); font-variant-numeric: tabular-nums; }
 
       /* ── превью ── */
-      .preview { position: relative; display: grid; place-items: center; min-height: 150px; border-radius: 12px; overflow: hidden; transition: background .2s; }
+      .preview { position: relative; display: grid; place-items: center; min-height: 168px; border-radius: 12px; overflow: hidden; transition: background .2s; touch-action: none; }
       .preview.sky { background: linear-gradient(#8fa6c9, #d9c4ad); }
       .preview.night { background: linear-gradient(#101827, #2a2340); }
       .preview.street { background: linear-gradient(#4a4a52, #2b2b33); }
-      .gauge { position: relative; width: 300px; height: 90px; max-width: 92vw; }
+      .gauge { position: relative; width: 300px; height: 90px; max-width: 92vw; touch-action: none; }
+      #stage { position: absolute; inset: 0; }
+      #stage svg { width: 100%; height: 100%; }
       .gauge.phone { width: 190px; height: 57px; }
       .gauge svg { display: block; width: 100%; height: 100%; }
+      .hl { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
       .gauge-n {
         position: absolute;
-        top: 36%;
+        top: var(--num-y, 36%);
         transform: translateX(-50%);
         font: 800 20px/1 "Sofia Sans Extra Condensed", "Arial Narrow", sans-serif;
         font-variant-numeric: tabular-nums;
@@ -50,12 +53,21 @@
       .gauge.phone .gauge-n { font-size: 14px; }
       .gauge-n.left { left: var(--num-l, 41%); }
       .gauge-n.right { left: var(--num-r, 59%); }
+      .gauge-n.sel { outline: 2px dashed var(--amber); outline-offset: 2px; border-radius: 4px; }
       /* те же правила, что в игре */
       .hp-fill { fill: var(--ember); transform-origin: var(--seam, 160px) 0; transition: transform .18s; }
       .silk-fill { fill: #1a3fbf; transform-origin: var(--seam, 160px) 0; transition: transform .18s; }
       .focus-fill { fill: var(--amber); transform-origin: 0 var(--head-y, 42px); transition: transform .2s; }
       .seamline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgb(255 166 43 / .8); pointer-events: none; }
       .badge { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 8px; font-size: 12px; background: rgb(20 16 31 / .6); color: var(--silk); }
+      .dragging { cursor: grabbing; }
+
+      /* ── части ── */
+      .parts { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 8px; -webkit-overflow-scrolling: touch; }
+      .parts .chip { flex: 0 0 auto; }
+      .part-info { font-size: 13px; color: #a99cb8; margin: 2px 0 8px; min-height: 18px; }
+      .nudge { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+      .nudge button { padding: 10px 0; min-height: 46px; font-size: 18px; }
 
       /* ── управление ── */
       input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; background: transparent; margin: 0; }
@@ -64,13 +76,12 @@
       input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: #3d3358; }
       input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--silk); border: 6px solid var(--amber); }
       .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-      button, .chip { font: inherit; font-weight: 700; border-radius: 10px; border: 1px solid #43386a; background: var(--plum); color: var(--silk); padding: 12px 14px; min-height: 48px; touch-action: manipulation; cursor: pointer; }
+      button { font: inherit; font-weight: 700; border-radius: 10px; border: 1px solid #43386a; background: var(--plum); color: var(--silk); padding: 12px 14px; min-height: 48px; touch-action: manipulation; cursor: pointer; }
       button:active { transform: scale(.97); }
       button.primary { background: var(--amber); border-color: var(--amber); color: var(--ink); }
       button.on { background: var(--amber); border-color: var(--amber); color: var(--ink); }
-      button.wide { width: 100%; }
       textarea {
-        width: 100%; min-height: 300px; resize: vertical; padding: 10px; border-radius: 10px;
+        width: 100%; min-height: 280px; resize: vertical; padding: 10px; border-radius: 10px;
         border: 1px solid #43386a; background: #120e1c; color: #e6dccb;
         font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         white-space: pre-wrap; word-break: break-word; overflow: auto; tab-size: 2;
@@ -90,8 +101,8 @@
   <body>
     <h1>Паук-<span>индикатор</span></h1>
     <p class="lead">
-      Правь SVG снизу — превью сверху обновится сразу. Когда понравится, нажми «Скопировать код» и пришли
-      мне: я вставлю в игру. Правки сохраняются на этом телефоне.
+      Выбери часть в списке и <b>тяни её пальцем прямо по картинке</b>. Код обновится сам.
+      Готово — «Скопировать код» и пришли мне. Правки сохраняются на этом телефоне.
     </p>
 
     <div class="card">
@@ -99,17 +110,36 @@
         <span class="badge" id="badge">как в игре</span>
         <div class="gauge" id="gauge">
           <div id="stage"></div>
+          <svg class="hl" id="hl" viewBox="0 0 320 96" preserveAspectRatio="xMidYMid meet">
+            <rect id="hlbox" x="0" y="0" width="0" height="0" fill="none" stroke="#ffa62b" stroke-width="1.2" stroke-dasharray="4 3" rx="2" visibility="hidden" />
+          </svg>
           <span class="gauge-n left" id="hpn">100</span>
           <span class="gauge-n right" id="silkn">8</span>
           <i class="seamline" id="seamline" hidden></i>
         </div>
+      </div>
+      <p class="part-info" id="partinfo">часть не выбрана</p>
+      <div class="parts" id="parts"></div>
+      <div class="chips">
+        <button type="button" id="bigger">Крупнее</button>
+        <button type="button" id="smaller">Мельче</button>
+        <button type="button" id="cw">⟳</button>
+        <button type="button" id="ccw">⟲</button>
+        <button type="button" id="drop">Сбросить часть</button>
+        <button type="button" id="addlega">＋ лапа</button>
+      </div>
+      <div class="nudge">
+        <button type="button" data-nudge="0 -1">↑</button>
+        <button type="button" data-nudge="-1 0">←</button>
+        <button type="button" data-nudge="1 0">→</button>
+        <button type="button" data-nudge="0 1">↓</button>
       </div>
       <div class="chips" style="margin-top: 10px">
         <button type="button" data-bg="sky" class="on">Небо</button>
         <button type="button" data-bg="night">Ночь</button>
         <button type="button" data-bg="street">Улица</button>
         <button type="button" id="phone">Как на телефоне</button>
-        <button type="button" id="seam">Показать середину</button>
+        <button type="button" id="seam">Середина</button>
       </div>
     </div>
 
@@ -131,10 +161,8 @@
         <button type="button" id="reset">Как в игре</button>
       </div>
       <p class="hint">
-        Не обязательно рисовать «правильные» пути: можешь прислать хоть кривой набросок — я доведу.
-        Важно сохранить <code>class="hp-fill"</code>, <code>class="silk-fill"</code> и
-        <code>class="focus-fill"</code> у тех прямоугольников, которые показывают уровни, и
-        <code>clip-path</code> у групп.
+        Тянуть можно любую часть: лапу, контур, голову, красный и синий блоки, цифры.
+        В коде это появляется как <code>transform="translate(x y)"</code> — такую запись игра понимает.
       </p>
       <details>
         <summary>Тонкая настройка</summary>
@@ -143,6 +171,7 @@
           <label class="num">Низ головы, Y<input type="number" id="headY" min="0" max="96" step="1" value="42" /></label>
           <label class="num">Цифра HP, % слева<input type="number" id="numL" min="0" max="100" step="0.5" value="41" /></label>
           <label class="num">Цифра шёлка, % слева<input type="number" id="numR" min="0" max="100" step="0.5" value="59" /></label>
+          <label class="num">Цифры, % сверху<input type="number" id="numY" min="0" max="100" step="0.5" value="36" /></label>
           <label class="num">Максимум HP<input type="number" id="maxHp" min="1" max="999" step="1" value="100" /></label>
           <label class="num">Максимум шёлка<input type="number" id="maxSilk" min="1" max="99" step="1" value="8" /></label>
         </div>
@@ -191,7 +220,9 @@
 
       const KEY = 'gauge-lab-v1';
       const $ = (id) => document.getElementById(id);
-      const stage = $('stage'), gauge = $('gauge'), preview = $('preview');
+      const stage = $('stage'), gauge = $('gauge'), preview = $('preview'), codeEl = $('code');
+      const hlbox = $('hlbox');
+      const NUM = 2;
 
       const state = {
         code: SEED,
@@ -202,6 +233,7 @@
         headY: 42,
         numL: 41,
         numR: 59,
+        numY: 36,
         maxHp: 100,
         maxSilk: 8,
         bg: 'sky',
@@ -209,12 +241,25 @@
         line: false,
       };
 
+      const FRIENDLY = { 'hp-fill': 'здоровье', 'silk-fill': 'шёлк', 'focus-fill': 'сосредоточенность' };
+      const TAGS = { path: 'линия', rect: 'блок', circle: 'круг', ellipse: 'овал', line: 'штрих', polygon: 'фигура', polyline: 'ломаная' };
+      const parts = [];
+      const numParts = [
+        { key: 'numL', label: 'цифра HP' },
+        { key: 'numR', label: 'цифра шёлка' },
+      ];
+      let selected = 0; // 0..parts.length-1 — фигура, дальше — цифры
+      let drag = null;
+
+      const round = (v) => Math.round(v * 100) / 100;
+
+      // ── состояние ──
       const load = () => {
         try {
           const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
           if (saved && typeof saved === 'object') Object.assign(state, saved);
         } catch {
-          /* сохранение — необязательное */
+          /* сохранение необязательно */
         }
       };
       const save = () => {
@@ -222,17 +267,18 @@
           localStorage.setItem(KEY, JSON.stringify(state));
           $('saveinfo').textContent = 'Сохранено на этом телефоне: ' + new Date().toLocaleTimeString('ru-RU');
         } catch {
-          $('saveinfo').textContent = 'Браузер запретил сохранение — не закрывай вкладку, пока не скопируешь код.';
+          $('saveinfo').textContent = 'Браузер запретил сохранение — скопируй код, пока не закрыл вкладку.';
         }
       };
 
-      let pending = 0;
+      /** CSS-переменные, фон, цифры, кнопки. */
       const apply = () => {
         gauge.style.setProperty('--seam', state.seam + 'px');
         gauge.style.setProperty('--head-y', state.headY + 'px');
         gauge.style.setProperty('--num-l', state.numL + '%');
         gauge.style.setProperty('--num-r', state.numR + '%');
-        gauge.classList.toggle('phone', state.phone);
+        gauge.style.setProperty('--num-y', state.numY + '%');
+        gauge.classList.toggle('phone', !!state.phone);
         preview.className = 'preview ' + state.bg;
         $('seamline').hidden = !state.line;
         $('seamline').style.left = (state.seam / 320) * 100 + '%';
@@ -248,127 +294,459 @@
         $('headY').value = state.headY;
         $('numL').value = state.numL;
         $('numR').value = state.numR;
+        $('numY').value = state.numY;
         $('maxHp').value = state.maxHp;
         $('maxSilk').value = state.maxSilk;
         for (const b of document.querySelectorAll('[data-bg]')) b.classList.toggle('on', b.dataset.bg === state.bg);
-        $('phone').classList.toggle('on', state.phone);
-        $('seam').classList.toggle('on', state.line);
+        $('phone').classList.toggle('on', !!state.phone);
+        $('seam').classList.toggle('on', !!state.line);
         $('badge').textContent = state.phone ? 'как на телефоне' : 'как в игре';
+        $('hpn').classList.toggle('sel', selected === parts.length);
+        $('silkn').classList.toggle('sel', selected === parts.length + 1);
       };
 
-      /** Перерисовать SVG и применить уровни. */
-      const render = () => {
-        const code = state.code.trim();
-        // проверяем, что это разбираемый SVG
-        const doc = new DOMParser().parseFromString(code, 'image/svg+xml');
-        const err = doc.querySelector('parsererror');
-        const status = $('status');
-        if (err) {
-          status.className = 'status bad';
-          status.textContent = 'SVG не разбирается: ' + (err.textContent || '').split('\n')[1]?.slice(0, 80);
-        } else {
-          status.className = 'status good';
-          status.textContent = 'SVG валиден';
+      // ── трансформации частей ──
+      const parseTransform = (el) => {
+        const t = (el.getAttribute('transform') || '').trim();
+        const m = t.match(
+          /^translate\(([-\d.]+) ([-\d.]+)\)(?: translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\) rotate\(([-\d.]+)\) translate\(([-\d.]+) ([-\d.]+)\))?$/,
+        );
+        if (m) {
+          return { tx: +m[1], ty: +m[2], cx: m[3] === undefined ? null : +m[3], cy: m[4] === undefined ? null : +m[4], s: m[5] === undefined ? 1 : +m[5], r: m[6] === undefined ? 0 : +m[6], base: '' };
         }
-        stage.innerHTML = code;
+        return { tx: 0, ty: 0, cx: null, cy: null, s: 1, r: 0, base: t };
+      };
+
+      const writeTransform = (p) => {
+        const bits = ['translate(' + round(p.tx) + ' ' + round(p.ty) + ')'];
+        if (p.s !== 1 || p.r !== 0) {
+          bits.push(
+            'translate(' + round(p.cx) + ' ' + round(p.cy) + ')',
+            'scale(' + round(p.s) + ')',
+            'rotate(' + round(p.r) + ')',
+            'translate(' + round(-p.cx) + ' ' + round(-p.cy) + ')',
+          );
+        }
+        if (p.base) bits.push(p.base);
+        const t = bits.join(' ');
+        if (t === 'translate(0 0)') p.el.removeAttribute('transform');
+        else p.el.setAttribute('transform', t);
+      };
+
+      const nameOf = (el, i) => {
+        const dh = el.getAttribute('data-h');
+        if (dh === 'hp') return 'здоровье';
+        if (dh === 'silk') return 'шёлк';
+        if (dh === 'focus') return 'сосредоточенность';
+        for (const c of el.classList) if (FRIENDLY[c]) return FRIENDLY[c];
+        return (TAGS[el.tagName.toLowerCase()] || el.tagName.toLowerCase()) + ' ' + (i + 1);
+      };
+
+      // ── сборка списка частей ──
+      const bindParts = () => {
+        parts.length = 0;
+        const svg = stage.querySelector('svg');
+        if (!svg) return;
+        const nodes = [...svg.querySelectorAll('path, rect, circle, ellipse, line, polygon, polyline')];
+        for (const el of nodes) {
+          if (el.closest('defs') || el.closest('clipPath')) continue;
+          if (el.getAttribute('visibility') === 'hidden') continue;
+          const st = parseTransform(el);
+          let cx = st.cx;
+          let cy = st.cy;
+          if (cx === null || cy === null) {
+            try {
+              const b = el.getBBox();
+              cx = b.x + b.width / 2;
+              cy = b.y + b.height / 2;
+            } catch {
+              cx = 160;
+              cy = 48;
+            }
+          }
+          parts.push({ el, name: nameOf(el, parts.length), cx, cy, tx: st.tx, ty: st.ty, s: st.s, r: st.r, base: st.base });
+        }
+        drawChips();
+      };
+
+      const drawChips = () => {
+        const box = $('parts');
+        box.innerHTML = '';
+        const add = (label, index, key) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'chip' + (selected === index ? ' on' : '');
+          b.textContent = label;
+          if (key) b.dataset.numKey = key;
+          b.addEventListener('click', () => select(index));
+          box.appendChild(b);
+        };
+        parts.forEach((p, i) => add(p.name, i));
+        numParts.forEach((n, i) => add(n.label, parts.length + i, n.key));
+      };
+
+      const describe = () => {
+        if (selected < parts.length) {
+          const p = parts[selected];
+          return p.name + ': сдвиг ' + round(p.tx) + ', ' + round(p.ty) + ' · масштаб ' + Math.round(p.s * 100) + '% · поворот ' + round(p.r) + '°';
+        }
+        if (selected === parts.length || selected === parts.length + 1) return numParts[selected - parts.length].label + ': тяни, чтобы переставить';
+        return 'часть не выбрана';
+      };
+
+      /** Подсветка выбранной части рамкой поверх превью. */
+      const highlight = () => {
         const svg = stage.querySelector('svg');
         if (!svg) {
-          status.className = 'status bad';
-          status.textContent = 'не нашёл <svg>';
+          hlbox.setAttribute('visibility', 'hidden');
           return;
         }
-        svg.removeAttribute('width');
-        svg.removeAttribute('height');
+        if (selected >= parts.length) {
+          hlbox.setAttribute('visibility', 'hidden');
+          return;
+        }
+        const el = parts[selected].el;
+        $('hl').setAttribute('viewBox', svg.getAttribute('viewBox') || '0 0 320 96');
+        let b;
+        try {
+          b = el.getBBox();
+        } catch {
+          hlbox.setAttribute('visibility', 'hidden');
+          return;
+        }
+        let m = null;
+        try {
+          m = el.getCTM();
+        } catch {
+          m = null;
+        }
+        let x0 = b.x;
+        let y0 = b.y;
+        let x1 = b.x + b.width;
+        let y1 = b.y + b.height;
+        if (m) {
+          const pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+          x0 = Math.min(...pts.map((p) => p[0]));
+          x1 = Math.max(...pts.map((p) => p[0]));
+          y0 = Math.min(...pts.map((p) => p[1]));
+          y1 = Math.max(...pts.map((p) => p[1]));
+        }
+        const pad = 2;
+        hlbox.setAttribute('x', String(x0 - pad));
+        hlbox.setAttribute('y', String(y0 - pad));
+        hlbox.setAttribute('width', String(Math.max(4, x1 - x0 + pad * 2)));
+        hlbox.setAttribute('height', String(Math.max(4, y1 - y0 + pad * 2)));
+        hlbox.setAttribute('visibility', 'visible');
+      };
+
+      const select = (i) => {
+        const total = parts.length + numParts.length;
+        if (!total) return;
+        selected = ((i % total) + total) % total;
+        drawChips();
+        apply();
+        $('partinfo').textContent = describe();
+        highlight();
+      };
+
+      /** Уровни здоровья, шёлка и сосредоточенности — те же правила, что в игре. */
+      const levels = () => {
         const hp = stage.querySelector('.hp-fill, [data-h="hp"]');
         const silk = stage.querySelector('.silk-fill, [data-h="silk"]');
         const focus = stage.querySelector('.focus-fill, [data-h="focus"]');
         if (hp) hp.style.transform = 'scaleX(' + state.hp / 100 + ')';
         if (silk) silk.style.transform = 'scaleX(' + state.silk / 100 + ')';
         if (focus) focus.style.transform = 'scaleY(' + state.focus / 100 + ')';
+        return { hp, silk, focus };
+      };
+
+      // ── перерисовка из кода ──
+      const render = () => {
+        const code = state.code.trim();
+        const status = $('status');
+        let ok = true;
+        try {
+          const doc = new DOMParser().parseFromString(code, 'image/svg+xml');
+          if (doc.querySelector('parsererror')) ok = false;
+        } catch {
+          ok = false;
+        }
+        stage.innerHTML = code;
+        const svg = stage.querySelector('svg');
+        if (!svg) {
+          status.className = 'status bad';
+          status.textContent = 'не нашёл <svg>';
+          bindParts();
+          highlight();
+          return;
+        }
+        const { hp, silk, focus } = levels();
+        bindParts();
+        highlight();
         const missing = [!hp && 'hp', !silk && 'silk', !focus && 'focus'].filter(Boolean);
-        if (missing.length) status.textContent += ' · нет слоёв: ' + missing.join(', ');
+        status.className = 'status ' + (ok ? 'good' : 'bad');
+        status.textContent = ok ? 'SVG валиден' : 'SVG не разбирается — проверь кавычки и закрывающие теги';
+        if (missing.length) status.textContent += (ok ? ' · нет слоёв: ' : ' · ') + missing.join(', ');
+        $('partinfo').textContent = describe();
       };
 
-      const update = (repaint) => {
-        apply();
-        if (repaint) render();
-        clearTimeout(pending);
-        pending = setTimeout(save, 400);
+      let saveTimer = 0;
+      const touch = () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(save, 400);
       };
 
-      // ── обработчики ──
-      $('code').addEventListener('input', (e) => {
+      const commit = () => {
+        // Снимаем служебные инлайн-стили уровней, чтобы они не попали в код.
+        for (const sel of ['.hp-fill', '.silk-fill', '.focus-fill']) {
+          for (const el of stage.querySelectorAll(sel)) el.style.transform = '';
+        }
+        const html = stage.innerHTML.trim();
+        if (html) state.code = html;
+        codeEl.value = state.code;
+        levels();
+        touch();
+      };
+
+      // ── перетаскивание ──
+      const svgUnits = () => {
+        const svg = stage.querySelector('svg');
+        const r = (svg || gauge).getBoundingClientRect();
+        let vw = 320;
+        let vh = 96;
+        const vb = svg && svg.getAttribute('viewBox');
+        if (vb) {
+          const n = vb.replace(/,/g, ' ').trim().split(/\s+/).map(Number);
+          if (n.length === 4 && n[2] > 0 && n[3] > 0) {
+            vw = n[2];
+            vh = n[3];
+          }
+        }
+        return { kx: vw / Math.max(1, r.width), ky: vh / Math.max(1, r.height), r };
+      };
+
+      const pick = (x, y) => {
+        // прямым попаданием выбираем залитые части (тело, голова), остальное — из списка
+        const el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+        if (!el || el.closest('.gauge-n')) return -1;
+        const i = parts.findIndex((p) => p.el === el || p.el.contains(el));
+        return i;
+      };
+
+      const onDown = (e) => {
+        if (e.target.closest('.gauge-n')) {
+          select(parts.length + (e.target.id === 'silkn' ? 1 : 0));
+        } else {
+          const hit = pick(e.clientX, e.clientY);
+          if (hit >= 0 && hit !== selected) select(hit);
+        }
+        if (selected >= parts.length && !numParts[selected - parts.length]) return;
+        const { kx, ky } = svgUnits();
+        drag = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          kx,
+          ky,
+          num: selected >= parts.length ? numParts[selected - parts.length].key : null,
+          tx0: selected < parts.length ? parts[selected].tx : 0,
+          ty0: selected < parts.length ? parts[selected].ty : 0,
+          nx0: state.numL,
+          ny0: state.numY,
+          moved: false,
+        };
+        if (selected === parts.length + 1) drag.nx0 = state.numR;
+        try {
+          preview.setPointerCapture(e.pointerId);
+        } catch {
+          /* синтетические события */
+        }
+        preview.classList.add('dragging');
+        e.preventDefault();
+      };
+
+      const onMove = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        e.preventDefault();
+        if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 1.5) drag.moved = true;
+        if (drag.num) {
+          const g = gauge.getBoundingClientRect();
+          const dx = ((e.clientX - drag.x) / Math.max(1, g.width)) * 100;
+          const dy = ((e.clientY - drag.y) / Math.max(1, g.height)) * 100;
+          const nx = Math.max(0, Math.min(100, drag.nx0 + dx));
+          const ny = Math.max(0, Math.min(100, drag.ny0 + dy));
+          if (drag.num === 'numL') state.numL = round(nx);
+          else state.numR = round(nx);
+          state.numY = round(ny);
+          apply();
+          return;
+        }
+        const p = parts[selected];
+        if (!p) return;
+        p.tx = drag.tx0 + (e.clientX - drag.x) * drag.kx;
+        p.ty = drag.ty0 + (e.clientY - drag.y) * drag.ky;
+        writeTransform(p);
+        highlight();
+        $('partinfo').textContent = describe();
+      };
+
+      const onUp = (e) => {
+        if (!drag || (e && e.pointerId !== drag.id)) return;
+        const wasNumber = !!drag.num;
+        const moved = drag.moved;
+        drag = null;
+        preview.classList.remove('dragging');
+        if (!moved) return;
+        if (!wasNumber) commit();
+        else touch();
+        highlight();
+      };
+
+      // ── изменение выбранной части кнопками ──
+      const scaleBy = (k) => {
+        if (selected >= parts.length) return;
+        const p = parts[selected];
+        p.s = Math.max(0.1, Math.min(6, round(p.s * k)));
+        writeTransform(p);
+        commit();
+        $('partinfo').textContent = describe();
+        highlight();
+      };
+      const rotateBy = (deg) => {
+        if (selected >= parts.length) return;
+        const p = parts[selected];
+        p.r = round(p.r + deg);
+        writeTransform(p);
+        commit();
+        $('partinfo').textContent = describe();
+        highlight();
+      };
+      const resetPart = () => {
+        if (selected >= parts.length) return;
+        const p = parts[selected];
+        p.tx = p.ty = p.r = 0;
+        p.s = 1;
+        writeTransform(p);
+        commit();
+        $('partinfo').textContent = describe();
+        highlight();
+      };
+      const nudge = (dx, dy) => {
+        if (selected >= parts.length) return;
+        const p = parts[selected];
+        p.tx += dx;
+        p.ty += dy;
+        writeTransform(p);
+        commit();
+        $('partinfo').textContent = describe();
+        highlight();
+      };
+
+      // ── события ──
+      codeEl.addEventListener('input', (e) => {
         state.code = e.target.value;
-        update(true);
+        render();
+        touch();
       });
-      for (const [id, key] of [
-        ['hp', 'hp'],
-        ['silk', 'silk'],
-        ['focus', 'focus'],
-      ]) {
+      for (const [id, key] of [['hp', 'hp'], ['silk', 'silk'], ['focus', 'focus']]) {
         $(id).addEventListener('input', (e) => {
           state[key] = Number(e.target.value);
-          update(false);
+          apply();
+          render();
+          touch();
         });
       }
       for (const [id, key] of [
-        ['seamv', 'seam'],
-        ['headY', 'headY'],
-        ['numL', 'numL'],
-        ['numR', 'numR'],
-        ['maxHp', 'maxHp'],
-        ['maxSilk', 'maxSilk'],
+        ['seamv', 'seam'], ['headY', 'headY'], ['numL', 'numL'], ['numR', 'numR'],
+        ['numY', 'numY'], ['maxHp', 'maxHp'], ['maxSilk', 'maxSilk'],
       ]) {
         $(id).addEventListener('input', (e) => {
           state[key] = Number(e.target.value) || 0;
-          update(false);
+          apply();
+          touch();
         });
       }
       for (const b of document.querySelectorAll('[data-bg]')) {
         b.addEventListener('click', () => {
           state.bg = b.dataset.bg;
-          update(false);
+          apply();
+          touch();
+        });
+      }
+      for (const b of document.querySelectorAll('[data-nudge]')) {
+        b.addEventListener('click', () => {
+          const [dx, dy] = b.dataset.nudge.split(' ').map(Number);
+          nudge(dx, dy);
         });
       }
       $('phone').addEventListener('click', () => {
         state.phone = !state.phone;
-        update(false);
+        apply();
+        touch();
       });
       $('seam').addEventListener('click', () => {
         state.line = !state.line;
-        update(false);
+        apply();
+        touch();
+      });
+      $('bigger').addEventListener('click', () => scaleBy(1.08));
+      $('smaller').addEventListener('click', () => scaleBy(1 / 1.08));
+      $('cw').addEventListener('click', () => rotateBy(5));
+      $('ccw').addEventListener('click', () => rotateBy(-5));
+      $('drop').addEventListener('click', resetPart);
+      $('addlega').addEventListener('click', () => {
+        const right = '<path d="M192 36 216 12 262 6"/>';
+        const left = '<path d="M128 36 104 12 58 6"/>';
+        if (!/<\/svg>\s*$/i.test(state.code)) {
+          $('status').className = 'status bad';
+          $('status').textContent = 'в коде нет закрывающего </svg>';
+          return;
+        }
+        state.code = state.code.replace(/<\/svg>\s*$/i, '  ' + right + '\n  ' + left + '\n</svg>');
+        codeEl.value = state.code;
+        render();
+        select(parts.length - 2);
+        touch();
       });
       $('reset').addEventListener('click', () => {
         if (!confirm('Вернуть индикатор к версии из игры? Правки в поле кода пропадут.')) return;
         state.code = SEED;
-        $('code').value = SEED;
-        update(true);
+        codeEl.value = SEED;
+        selected = 0;
+        render();
+        select(0);
+        touch();
       });
       $('copy').addEventListener('click', async () => {
         const payload =
-          '<!-- gauge: seam=' + state.seam + ' headY=' + state.headY + ' numL=' + state.numL + ' numR=' + state.numR + ' -->\n' +
+          '<!-- gauge: seam=' + state.seam + ' headY=' + state.headY + ' numL=' + state.numL + ' numR=' + state.numR + ' numY=' + state.numY + ' -->\n' +
           state.code.trim();
-        try {
-          await navigator.clipboard.writeText(payload);
+        const ok = () => {
           $('status').className = 'status good';
           $('status').textContent = 'код скопирован — вставляй в чат';
+        };
+        try {
+          await navigator.clipboard.writeText(payload);
+          ok();
         } catch {
-          // Старый способ: временное поле вне экрана, код в редакторе не трогаем.
           const ta = document.createElement('textarea');
           ta.value = payload;
           ta.setAttribute('readonly', '');
           ta.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0';
           document.body.appendChild(ta);
           ta.select();
-          let ok = false;
+          let done = false;
           try {
-            ok = document.execCommand('copy');
+            done = document.execCommand('copy');
           } catch {
-            ok = false;
+            done = false;
           }
           document.body.removeChild(ta);
-          $('status').className = 'status ' + (ok ? 'good' : 'bad');
-          $('status').textContent = ok ? 'код скопирован — вставляй в чат' : 'не дал скопировать: выдели код в поле руками';
+          if (done) ok();
+          else {
+            $('status').className = 'status bad';
+            $('status').textContent = 'не дал скопировать: выдели код в поле руками';
+          }
         }
       });
       $('download').addEventListener('click', () => {
@@ -380,11 +758,17 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       });
 
+      preview.addEventListener('pointerdown', onDown);
+      preview.addEventListener('pointermove', onMove);
+      preview.addEventListener('pointerup', onUp);
+      preview.addEventListener('pointercancel', onUp);
+
       // ── старт ──
       load();
-      $('code').value = state.code;
+      codeEl.value = state.code;
       apply();
       render();
+      select(0);
       save();
     </script>
   </body>
