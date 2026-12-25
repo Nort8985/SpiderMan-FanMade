@@ -33,6 +33,39 @@ export const PRESETS: Record<QualityName, Preset> = {
   ultra: { name: 'ultra', dpr: 2, shadow: 4096, shadowRadius: 90, msaa: 4, post: true, bloom: true, interior: true, tex: 512, field: 1024, env: 128, propRange: 1.35, detailRange: 900, crowd: 60, traffic: 46, particles: 700, rain: 2400, aniso: 16 },
 };
 
+/** Телефонные пресеты кэшируются: у настроек важна стабильная ссылка на объект. */
+const PHONE = new Map<QualityName, Preset>();
+
+/**
+ * Пресет для телефона: то же качество, но экономнее по заполнению кадра.
+ * Телефон тянет меньше людей, машин, дождя и частиц; MSAA и интерьеры за
+ * стеклом отключены, плотность пикселей ограничена — это главный источник
+ * нагрева и просадок на мобильных GPU.
+ */
+export function phonePreset(p: Preset): Preset {
+  const cached = PHONE.get(p.name);
+  if (cached) return cached;
+  const t: Preset = {
+    ...p,
+    dpr: Math.min(p.dpr, p.name === 'low' ? 1 : 1.25),
+    msaa: 0,
+    interior: false,
+    shadow: p.shadow > 0 ? Math.min(1024, p.shadow) : 0,
+    propRange: p.propRange * 0.85,
+    detailRange: Math.round(p.detailRange * 0.85),
+    crowd: Math.round(p.crowd * 0.7),
+    traffic: Math.round(p.traffic * 0.7),
+    particles: Math.round(p.particles * 0.7),
+    rain: Math.round(p.rain * 0.6),
+    tex: Math.min(p.tex, 256),
+    field: Math.min(p.field, 512),
+    env: Math.min(p.env, 64),
+    aniso: Math.min(p.aniso, 4),
+  };
+  PHONE.set(p.name, t);
+  return t;
+}
+
 /** Стартовое качество по видеокарте; дальше его уточняет динамическая настройка. */
 export function detectQuality(gl: WebGL2RenderingContext, touch: boolean): QualityName {
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -41,9 +74,9 @@ export function detectQuality(gl: WebGL2RenderingContext, touch: boolean): Quali
   const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
   const cores = navigator.hardwareConcurrency ?? 4;
   if (touch) {
-    if (/apple/i.test(name)) return 'high';
-    if (/adreno.*\b(7[3-9]\d|8\d\d)\b/i.test(name) || /immortalis|mali-g7[1-9]\d|xclipse/i.test(name)) return 'high';
-    if (mem <= 3 || cores <= 4 || /adreno.*\b[345]\d\d\b|mali-(4|t|g31|g5[0-7])|powervr/i.test(name)) return 'low';
+    // На телефоне «высоко» не включаем: тени 2048, MSAA и интерьеры греют корпус
+    // и роняют кадры быстрее, чем заметна разница в картинке.
+    if (mem <= 3 || cores <= 3 || /adreno.*\b[345]\d\d\b|mali-(4|t|g31|g5[0-7])|powervr|sgx/i.test(name)) return 'low';
     return 'medium';
   }
   if (/intel.*(hd|uhd)|gma/i.test(name) || cores <= 2) return 'medium';

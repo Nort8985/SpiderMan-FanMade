@@ -21,7 +21,7 @@ import { FxSystem } from '../render/FxSystem';
 import { Halos } from '../render/Halos';
 import { shared } from '../render/materials';
 import { Pipeline } from '../render/Pipeline';
-import { detectQuality, type Preset, PRESETS } from '../render/Quality';
+import { detectQuality, type Preset, phonePreset, PRESETS } from '../render/Quality';
 import { SaveSystem } from '../save/SaveSystem';
 import { WebSystem } from '../websystem/WebSystem';
 import { CityPlan } from '../world/CityPlan';
@@ -101,6 +101,10 @@ export class Game {
   frames = 0;
   /** Освоенные приёмы (обучение): переживают перезапуск игры. */
   private learned = new Set<string>();
+  /** Чётность кадра на паузе: на телефоне рисуем через один. */
+  private pauseFrame = false;
+  /** Экран не гаснет, пока идёт игра (только там, где браузер это умеет). */
+  private wake: { release(): Promise<void> } | null = null;
 
   static async create(canvas: HTMLCanvasElement, touch: boolean, load: (p: number, t: string) => void): Promise<Game> {
     const save = new SaveSystem();
@@ -112,7 +116,8 @@ export class Game {
     if (!probe) throw new Error('Браузер не поддерживает WebGL 2.0');
     const auto = detectQuality(probe, touch);
     probe.getExtension('WEBGL_lose_context')?.loseContext();
-    const preset = PRESETS[settings.graphics.quality === 'auto' ? auto : settings.graphics.quality];
+    const raw = PRESETS[settings.graphics.quality === 'auto' ? auto : settings.graphics.quality];
+    const preset = touch ? phonePreset(raw) : raw;
     const pipe = new Pipeline(canvas, preset);
     const plan = new CityPlan();
     const phys = await PhysicsWorld.create();
@@ -175,6 +180,27 @@ export class Game {
     ui.set({ hasSave: !!o.profile && hasProgress(o.profile), touch: o.touch });
     this.wire(o.canvas);
     this.applySettings(false);
+  }
+
+  /** Screen Wake Lock: на телефоне экран не гаснет во время игры. */
+  private async lockScreen(on: boolean) {
+    const nav = navigator as Navigator & { wakeLock?: { request(kind: 'screen'): Promise<{ release(): Promise<void> }> } };
+    if (on) {
+      if (!this.touch || this.wake || !nav.wakeLock || document.hidden) return;
+      try {
+        this.wake = await nav.wakeLock.request('screen');
+      } catch {
+        // Отказ браузера — просто не удерживаем экран.
+      }
+    } else if (this.wake) {
+      const w = this.wake;
+      this.wake = null;
+      try {
+        await w.release();
+      } catch {
+        // Освобождение уже произошло.
+      }
+    }
   }
 
   private wire(canvas: HTMLCanvasElement) {
@@ -251,6 +277,8 @@ export class Game {
     on(document, 'fullscreenchange', () => window.setTimeout(() => this.resize(), 60));
     on(document, 'visibilitychange', () => {
       if (document.hidden && this.mode === 'play') this.pause();
+      // Вернулись на вкладку — снова держим экран включённым.
+      else if (!document.hidden && this.mode === 'play') void this.lockScreen(true);
       this.audio.suspend(document.hidden);
       this.last = 0;
     });
@@ -272,7 +300,8 @@ export class Game {
 
   applySettings(persist = true) {
     const s = this.settings;
-    const q = PRESETS[this.quality];
+    const base = PRESETS[this.quality];
+    const q = this.touch ? phonePreset(base) : base;
     if (q !== this.preset) {
       this.preset = q;
       this.pipe.scale = 1;
@@ -323,6 +352,7 @@ export class Game {
   toMenu() {
     if (this.mode !== 'menu') void this.persist(false);
     this.mode = 'menu';
+    void this.lockScreen(false);
     this.missions.stop();
     this.input.enabled = false;
     this.input.releaseAll();
@@ -406,6 +436,7 @@ export class Game {
     this.missions.reset(f.offers);
     this.fade = 1;
     this.mode = 'play';
+    void this.lockScreen(true);
     this.saveT = 20;
     ui.set({ hasSave: true });
     this.resume();
@@ -421,6 +452,7 @@ export class Game {
 
   resume() {
     this.mode = 'play';
+    void this.lockScreen(true);
     this.input.releaseAll();
     this.input.enabled = true;
     this.input.requestLock();
@@ -433,6 +465,7 @@ export class Game {
   pause(screen: 'pause' | 'map' | 'upgrades' = 'pause') {
     if (this.mode === 'menu') return;
     this.mode = 'pause';
+    void this.lockScreen(false);
     this.input.enabled = false;
     this.input.releaseAll();
     this.input.releaseLock();
@@ -494,6 +527,12 @@ export class Game {
   tick(dt: number, raw = dt) {
     this.frames++;
     if (this.mode !== 'pause') this.simulate(dt);
+    // На паузе картинка не меняется: на телефоне рисуем через кадр — меньше нагрев и расход батареи.
+    if (this.mode === 'pause' && this.touch && (this.pauseFrame = !this.pauseFrame)) {
+      this.hud.frame(dt);
+      this.input.end();
+      return;
+    }
     const cam = this.cam.camera;
     this.world.prerender(this.pipe.renderer, this.scene);
     this.pipe.render(this.scene, cam);
@@ -710,7 +749,7 @@ export class Game {
     this.fps = m.n / m.acc;
     m.acc = m.n = 0;
     if (!this.settings.graphics.dynamicResolution || this.mode === 'pause') return;
-    const min = this.touch ? 0.6 : 0.66;
+    const min = this.touch ? 0.5 : 0.66;
     if (this.fps < 50) {
       m.good = 0;
       m.bad++;
@@ -718,7 +757,7 @@ export class Game {
         this.pipe.scale = Math.max(min, this.pipe.scale - (this.fps < 34 ? 0.14 : 0.07));
         m.bad = 0;
         this.resize();
-      } else if (m.bad >= 6 && this.fps < 40 && this.settings.graphics.quality === 'auto') {
+      } else if (m.bad >= (this.touch ? 4 : 6) && this.fps < 40 && this.settings.graphics.quality === 'auto') {
         const i = ORDER.indexOf(this.autoName);
         m.bad = 0;
         if (i > 0) {
