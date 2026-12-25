@@ -3,46 +3,55 @@ import type { Game } from '../game/core/Game';
 import { keyLabel } from '../game/core/Settings';
 import { useUi } from './store';
 
-const WING = 'M150 46C128 14 74 2 8 10c8 20 26 32 50 36-18 6-25 20-18 38 36 2 82-10 110-28z';
+/** Брюшко паука: широкое сверху, сужается книзу — как у настоящего. */
+const BODY = 'M160 24 C198 26 228 40 233 58 C237 74 212 92 180 94 C172 94.5 166 95 160 95 C154 95 148 94.5 140 94 C108 92 83 74 87 58 C92 40 122 26 160 24 Z';
 
-/** Мотылёк-индикатор: левое крыло — здоровье, правое — шёлк, тело — сосредоточенность. */
-function MothGauge() {
+/** Четыре лапы справа и педипальпа у головы; левая сторона — зеркальная копия. */
+const LEGS = ['M200 32 236 10 272 6', 'M226 46 272 26 312 30', 'M230 64 278 66 314 78', 'M206 84 236 92 242 96', 'M174 22 186 32 196 34'];
+
+/**
+ * Паук-индикатор: левая половина брюшка — здоровье, правая — шёлк,
+ * позвоночник между ними — сосредоточенность, глаза на голове — просто глаза.
+ */
+function SpiderGauge() {
   return (
     <div className="gauge" data-h="hpbox">
       <svg viewBox="0 0 320 96" className="h-full w-full" aria-hidden="true">
         <defs>
-          <clipPath id="wl"><path d={WING} /></clipPath>
-          <clipPath id="wr"><path d={WING} transform="translate(320 0) scale(-1 1)" /></clipPath>
-          <clipPath id="wb"><rect x="154" y="16" width="12" height="66" rx="6" /></clipPath>
+          <clipPath id="sp-body"><path d={BODY} /></clipPath>
+          <clipPath id="sp-l"><rect x="0" y="0" width="152" height="96" /></clipPath>
+          <clipPath id="sp-r"><rect x="168" y="0" width="152" height="96" /></clipPath>
+          <clipPath id="sp-spine"><rect x="154" y="16" width="12" height="66" rx="6" /></clipPath>
         </defs>
-        <g stroke="#14101f" strokeWidth="6" strokeLinejoin="round" fill="#14101f" opacity=".72">
-          <path d={WING} />
-          <path d={WING} transform="translate(320 0) scale(-1 1)" />
-          <rect x="154" y="16" width="12" height="66" rx="6" />
+        <g stroke="#14101f" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity=".72">
+          {LEGS.map((d) => (
+            <path key={d} d={d} />
+          ))}
+          {LEGS.map((d) => (
+            <path key={`m${d}`} d={d} transform="translate(320 0) scale(-1 1)" />
+          ))}
         </g>
-        <g clipPath="url(#wl)">
-          <rect className="hp-fill" data-h="hp" x="0" y="0" width="152" height="96" />
-          <g stroke="#14101f" strokeWidth="1.6" fill="none" opacity=".55">
-            <path d="M150 46C110 34 60 24 8 10M150 50C112 46 80 46 58 46M150 54C110 62 70 74 40 84" />
+        <g fill="#14101f" opacity=".72">
+          <path d={BODY} />
+          <circle cx="160" cy="14" r="14" />
+        </g>
+        <g clipPath="url(#sp-body)">
+          <g clipPath="url(#sp-l)">
+            <rect className="hp-fill" data-h="hp" x="0" y="0" width="152" height="96" />
           </g>
-          <circle cx="66" cy="27" r="8.5" fill="#14101f" />
-          <circle cx="66" cy="27" r="4.4" fill="#f1e7d3" />
-        </g>
-        <g clipPath="url(#wr)">
-          <rect className="silk-fill" data-h="silk" x="168" y="0" width="152" height="96" />
-          <g stroke="#14101f" strokeWidth="1.6" fill="none" opacity=".55">
-            <path d="M170 46C210 34 260 24 312 10M170 50C208 46 240 46 262 46M170 54C210 62 250 74 280 84" />
+          <g clipPath="url(#sp-r)">
+            <rect className="silk-fill" data-h="silk" x="168" y="0" width="152" height="96" />
           </g>
-          <circle cx="254" cy="27" r="8.5" fill="#14101f" />
-          <circle cx="254" cy="27" r="4.4" fill="#ff9d1c" />
         </g>
-        <g clipPath="url(#wb)" className="focus-box" data-h="focusbox">
+        <g clipPath="url(#sp-spine)" className="focus-box" data-h="focusbox">
           <rect x="154" y="16" width="12" height="66" fill="#3a2f55" />
           <rect className="focus-fill" data-h="focus" x="154" y="16" width="12" height="66" />
         </g>
+        <circle cx="154.5" cy="11" r="3.2" fill="#f1e7d3" />
+        <circle cx="165.5" cy="11" r="3.2" fill="#f1e7d3" />
       </svg>
-      <span className="gauge-n left-[17%]" data-h="hpn" />
-      <span className="gauge-n right-[17%]" data-h="silkn" />
+      <span className="gauge-n left-[30%]" data-h="hpn" />
+      <span className="gauge-n right-[30%]" data-h="silkn" />
     </div>
   );
 }
@@ -140,7 +149,7 @@ export function Hud({ game }: { game: Game }) {
       </div>
 
       <div className="gauge-box">
-        <MothGauge />
+        <SpiderGauge />
         <div className="speed">
           <b data-h="speed">0</b>
           <span>км/ч</span>

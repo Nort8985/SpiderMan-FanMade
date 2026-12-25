@@ -149,7 +149,7 @@ export function storyMissions(pl: Places): MissionDef[] {
         for (let i = 0; i < 12; i++) spots.push(pl.walk(port, i / 12, r.range(1.8, 3)));
         return [
           new SearchStage({ text: 'Найдите маячки груза: слушайте отклик нитей', spots, count: 3, item: 'маячок', say: [[ДИСПЕТЧЕР, 'Три маячка где-то у складов. Нити дрожат рядом с металлом — доверься им.']] }),
-          new FightStage({ text: 'Засада! Отбейтесь', center: pl.walk(port, 0.5), foes: ['brute', 'agile', 'agile', 'gunner'], say: [['Короед', 'Мотылёк прилетел на свет. Гасите его!']] }),
+          new FightStage({ text: 'Засада! Отбейтесь', center: pl.walk(port, 0.5), foes: ['brute', 'agile', 'agile', 'gunner'], say: [['Короед', 'Паук прилетел на свет. Оборвите ему нить!']] }),
         ];
       },
     },
