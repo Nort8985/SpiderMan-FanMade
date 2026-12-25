@@ -1,0 +1,95 @@
+import type { EventBus } from '../core/Events';
+import { SUITS } from '../character/HeroModel';
+import { BASE_MODS, type Player } from '../player/Player';
+
+export interface Profile {
+  version: 1;
+  xp: number;
+  level: number;
+  points: number;
+  upgrades: Record<string, number>;
+  suit: string;
+  /** Номер следующего сюжетного задания. */
+  story: number;
+  side: number;
+  cocoons: number[];
+  pos: [number, number, number] | null;
+  yaw: number;
+  hour: number;
+  best: Record<string, number>;
+  stats: { time: number; distance: number; swings: number; ko: number; webbed: number; rescued: number; topSpeed: number };
+}
+
+export const newProfile = (): Profile => ({
+  version: 1, xp: 0, level: 1, points: 0, upgrades: {}, suit: SUITS[0].id, story: 0, side: 0, cocoons: [], pos: null, yaw: 0, hour: 17.1, best: {},
+  stats: { time: 0, distance: 0, swings: 0, ko: 0, webbed: 0, rescued: 0, topSpeed: 0 },
+});
+
+/** Опыт, нужный для перехода с уровня на следующий. */
+export const xpFor = (level: number) => 120 + (level - 1) * 80;
+
+export interface Upgrade { id: string; name: string; text: string; max: number; cost: number }
+export const UPGRADES: Upgrade[] = [
+  { id: 'vital', name: 'Плотный кокон', text: '+25 к здоровью', max: 3, cost: 1 },
+  { id: 'mend', name: 'Заживление', text: 'Здоровье восстанавливается на 60% быстрее', max: 2, cost: 1 },
+  { id: 'strike', name: 'Тяжёлая пыльца', text: '+15% к урону', max: 3, cost: 1 },
+  { id: 'focus', name: 'Чувство нити', text: 'Сосредоточенность копится на 25% быстрее', max: 2, cost: 1 },
+  { id: 'wing', name: 'Попутный ветер', text: '+8% к скорости полёта и рывков', max: 3, cost: 1 },
+  { id: 'reach', name: 'Дальний рывок', text: '+14 м к дальности рывка', max: 2, cost: 1 },
+  { id: 'spool', name: 'Запасные катушки', text: '+2 заряда шёлка', max: 2, cost: 1 },
+  { id: 'spin', name: 'Быстрое прядение', text: 'Шёлк восстанавливается на 40% быстрее', max: 2, cost: 1 },
+];
+
+/** Опыт, уровни, улучшения и костюмы. */
+export class Progress {
+  profile = newProfile();
+  private events: EventBus;
+
+  constructor(events: EventBus) {
+    this.events = events;
+  }
+
+  load(p: Partial<Profile> | null) {
+    const base = newProfile();
+    this.profile = p ? { ...base, ...p, stats: { ...base.stats, ...p.stats }, upgrades: { ...p.upgrades }, best: { ...p.best }, cocoons: [...(p.cocoons ?? [])] } : base;
+  }
+
+  addXp(n: number) {
+    const p = this.profile;
+    p.xp += Math.round(n);
+    this.events.emit('xp', { amount: Math.round(n), total: p.xp, level: p.level });
+    while (p.xp >= xpFor(p.level)) {
+      p.xp -= xpFor(p.level);
+      p.level++;
+      p.points++;
+      this.events.emit('levelUp', { level: p.level });
+    }
+  }
+
+  rank(id: string) {
+    return this.profile.upgrades[id] ?? 0;
+  }
+
+  buy(id: string): boolean {
+    const u = UPGRADES.find((q) => q.id === id);
+    if (!u || this.rank(id) >= u.max || this.profile.points < u.cost) return false;
+    this.profile.points -= u.cost;
+    this.profile.upgrades[id] = this.rank(id) + 1;
+    return true;
+  }
+
+  apply(p: Player) {
+    const m = p.mods, r = (id: string) => this.rank(id);
+    m.maxHp = BASE_MODS.maxHp + r('vital') * 25;
+    m.regen = BASE_MODS.regen * (1 + r('mend') * 0.6);
+    m.damage = 1 + r('strike') * 0.15;
+    m.focus = 1 + r('focus') * 0.25;
+    m.swing = 1 + r('wing') * 0.08;
+    m.zipRange = BASE_MODS.zipRange + r('reach') * 14;
+    m.silk = BASE_MODS.silk + r('spool') * 2;
+    m.silkRegen = BASE_MODS.silkRegen * (1 + r('spin') * 0.4);
+    p.web.maxSilk = m.silk;
+    p.web.silk = Math.min(p.web.silk, m.silk);
+    p.hp = Math.min(p.hp, m.maxHp);
+  }
+}

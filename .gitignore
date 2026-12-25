@@ -1,0 +1,34 @@
+# Зависимости
+node_modules/
+
+# Сборка
+dist/
+build/
+*.tsbuildinfo
+
+# Кэши инструментов
+.vite/
+.cache/
+.turbo/
+
+# Локальные настройки и секреты
+.env
+.env.*
+!.env.example
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Логи
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Временные файлы автотестов (см. .rig/)
+.rig/tmp/
+*.local.png

@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from 'react';
+import { Game } from './game/core/Game';
+import { Hud } from './ui/Hud';
+import { MapScreen } from './ui/MapScreen';
+import { ErrorScreen, HelpScreen, LoadingScreen, MainMenu, PauseMenu, SettingsScreen, UpgradesScreen } from './ui/Menus';
+import { ui, useUi } from './ui/store';
+import { TouchControls } from './ui/TouchControls';
+
+const isTouch = () => {
+  const q = new URLSearchParams(location.search).get('touch');
+  if (q !== null) return q !== '0';
+  return matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
+};
+
+/** Игра создаётся один раз на страницу: StrictMode в разработке монтирует эффекты дважды. */
+let boot: Promise<Game> | null = null;
+
+export default function App() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [game, setGame] = useState<Game | null>(null);
+  const screen = useUi((s) => s.screen);
+  const touch = useUi((s) => s.touch);
+
+  useEffect(() => {
+    let live = true;
+    boot ??= Game.create(canvas.current!, isTouch(), (load, loadText) => ui.set({ load, loadText })).then((g) => {
+      g.run();
+      return g;
+    });
+    boot.then((g) => live && setGame(g)).catch((e: unknown) => {
+      console.error(e);
+      ui.set({ screen: 'error', error: e instanceof Error && /WebGL/.test(e.message) ? 'Для игры нужен браузер с поддержкой WebGL 2.0. Обновите браузер или включите аппаратное ускорение.' : 'Не удалось запустить игру. Попробуйте перезагрузить страницу.' });
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (game) (window as unknown as { __game: Game }).__game = game;
+  }, [game]);
+
+  return (
+    <main className="stage">
+      <canvas ref={canvas} className="stage-canvas" />
+      {screen === 'loading' && <LoadingScreen />}
+      {screen === 'error' && <ErrorScreen />}
+      {game && (
+        <>
+          {screen === 'play' && <Hud game={game} />}
+          {screen === 'play' && touch && <TouchControls game={game} />}
+          {screen === 'menu' && <MainMenu game={game} />}
+          {screen === 'pause' && <PauseMenu game={game} />}
+          {screen === 'settings' && <SettingsScreen game={game} />}
+          {screen === 'upgrades' && <UpgradesScreen game={game} />}
+          {screen === 'map' && <MapScreen game={game} />}
+          {screen === 'help' && <HelpScreen game={game} />}
+        </>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,16 @@
+import { open, sleep, errors } from './lib.mjs';
+const { browser, page, shot } = await open({ q: 'high' });
+await page.evaluate(() => __sim(30));
+await shot('menu');
+const btn = await page.evaluateHandle(() => [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Новая игра')));
+await btn.click(); await sleep(300);
+console.log('mode', await page.evaluate(() => __game.mode + ' ' + __game.player.state.name + ' ' + __game.player.pos.toArray().map((v) => v.toFixed(1))));
+await page.evaluate(() => __sim(90)); await sleep(200);
+await shot('start');
+await page.evaluate(() => { __game.cam.yaw = Math.PI; __game.cam.pitch = -0.1; __key('forward', true); __key('sprint', true); __sim(28); __key('jump', true); __sim(10); __key('jump', false); __sim(20); __key('sprint', false); __key('web', true); __sim(46); });
+await sleep(150); await shot('swing1');
+console.log(await page.evaluate(() => `${__game.player.state.name} v${__game.player.speed.toFixed(1)} y${__game.player.pos.y.toFixed(1)} T${__game.web.rope.tension.toFixed(0)} L${__game.web.rope.length.toFixed(0)}`));
+await page.evaluate(() => __sim(40)); await sleep(100); await shot('swing2');
+await page.evaluate(() => { __key('web', false); __sim(26); }); await sleep(100); await shot('fly');
+console.log('errors', errors.length);
+await browser.close();
