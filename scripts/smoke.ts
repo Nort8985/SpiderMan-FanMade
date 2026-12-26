@@ -7,7 +7,7 @@
  * расширения в импортах игры. Ничего не собирается и не пишется на диск.)
  */
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { clamp, damp, easeInOut, hash01, lerp, RNG, saturate, smoothstep, TAU, wrapAngle } from '../src/game/core/math';
 import { DIFFICULTY, defaultSettings, keyLabel, mergeSettings, type Difficulty } from '../src/game/core/Settings';
@@ -24,6 +24,11 @@ import { drawCityMap, MAP_SIZE } from '../src/ui/cityMap';
 import { Stage } from '../src/game/missions/stages';
 import { Vector3 } from 'three';
 import { SUITS } from '../src/game/character/HeroModel';
+import { names, preset } from '../src/dev/editor/presets';
+import { exportMotion, MotionSample, parseMotion } from '../src/game/character/MotionClip';
+import { BI, Pose, Rig } from '../src/game/character/Rig';
+import { applyCrawl, CLIPS, type ClipName, poseSwing } from '../src/game/character/Poses';
+import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
 
 let failed = 0;
 let passed = 0;
@@ -546,9 +551,17 @@ test('коконы разложены по городу и не висят в п
 // ───────────────────────────── костюмы ─────────────────────────────
 group('Костюмы (src/game/character/HeroModel.ts)');
 
-test('костюмы открываются по уровням и все описаны', () => {
-  assert.ok(SUITS.length >= 3, `костюмов всего ${SUITS.length}`);
-  assert.equal(SUITS[0].level, 1, 'первый костюм не открыт с первого уровня');
+test('доступны только классический костюм и Майлз, старые сохранения совместимы', () => {
+  assert.deepEqual(SUITS.map((s) => s.id), ['classic', 'miles']);
+  assert.ok(SUITS.every((s) => s.level === 1));
+  assert.equal(newProfile().suit, 'classic');
+  const progress = new Progress(new EventBus());
+  for (const suit of ['miles', 'classic', 'scarlet', 'black', 'night', 'gold']) {
+    progress.load({ suit, xp: 75, level: 5 });
+    assert.equal(progress.profile.suit, suit === 'miles' ? 'miles' : 'classic');
+    assert.equal(progress.profile.xp, 75);
+    assert.equal(progress.profile.level, 5);
+  }
   const ids = new Set<string>();
   const hex = /^#[0-9a-f]{6}$/i;
   for (let i = 0; i < SUITS.length; i++) {
@@ -557,11 +570,144 @@ test('костюмы открываются по уровням и все опи
     ids.add(s.id);
     assert.ok(s.name.length > 2, `у костюма ${s.id} нет названия`);
     for (const k of ['base', 'dark', 'light', 'glow'] as const) assert.ok(hex.test(s[k]), `цвет ${k} у ${s.id} не цвет: ${s[k]}`);
-    if (i) assert.ok(s.level > SUITS[i - 1].level, 'уровни костюмов идут не по возрастанию');
   }
 });
 
+for (const { id, name } of SUITS) test(`${name}: модель, текстуры и матрицы привязки соответствуют игровому скелету`, () => {
+  const file = readFileSync(`src/game/character/${id}.glb`);
+  assert.equal(file.toString('ascii', 0, 4), 'glTF');
+  assert.equal(file.readUInt32LE(4), 2);
+  assert.equal(file.readUInt32LE(8), file.length);
+  const end = 20 + file.readUInt32LE(12);
+  const glb = JSON.parse(file.toString('utf8', 20, end));
+  assert.equal(glb.meshes.length, id === 'classic' ? 7 : 2);
+  assert.equal(glb.images.length, id === 'classic' ? 8 : 3);
+  for (const image of glb.images) assert.ok(glb.bufferViews[image.bufferView].byteLength > 0);
+  const skin = glb.skins[0];
+  const matrices = glb.accessors[skin.inverseBindMatrices];
+  const start = end + 8 + glb.bufferViews[matrices.bufferView].byteOffset + (matrices.byteOffset ?? 0);
+  const rig = new Rig();
+  const skeleton = rig.createSkeleton();
+  assert.equal(skin.joints.length, rig.bones.length + 30);
+  rig.bones.forEach((bone, i) => {
+    assert.equal(glb.nodes[skin.joints[i]].name, bone.name);
+    skeleton.boneInverses[i].elements.forEach((v, k) => {
+      assert.ok(Math.abs(file.readFloatLE(start + 64 * i + 4 * k) - v) < 1e-5, bone.name);
+    });
+  });
+});
+
 // ───────────────────────────── карта ─────────────────────────────
+group('Движения героя');
+
+test('результат перехода не зависит от того, в какую из поз он записан', () => {
+  const a = new Pose(), b = new Pose();
+  poseStride(a, 0.7, 6);
+  poseSwing(b, 0.35, 2, 'R', 0.7);
+  const expected = new Pose().mix(a, b, 0.35);
+  const first = new Pose().copy(a), second = new Pose().copy(b);
+  first.mix(first, b, 0.35);
+  second.mix(a, second, 0.35);
+  for (const p of [first, second]) {
+    assert.ok(p.hip.distanceTo(expected.hip) < 1e-6);
+    p.q.forEach((q, i) => assert.ok(q.angleTo(expected.q[i]) < 1e-6));
+  }
+});
+
+test('шаг зациклен, опорная нога касается земли в фазе звука', () => {
+  const a = new Pose(), b = new Pose(), rig = new Rig();
+  for (const speed of [1.7, 3.5, 6.5, 12, 16]) {
+    poseStride(a, -1.2, speed);
+    poseStride(b, TAU - 1.2, speed);
+    a.q.forEach((q, i) => assert.ok(q.angleTo(b.q[i]) < 1e-6));
+    for (const [phase, foot] of [[-1.2, BI.ftR], [Math.PI - 1.2, BI.ftL]]) {
+      poseStride(a, phase, speed);
+      rig.apply(a);
+      assert.ok(Math.abs(rig.wp[foot].y - 0.08) < 0.035);
+    }
+  }
+});
+
+test('на контакте удары направлены вперёд, вращение заканчивается без скачка', () => {
+  const p = new Pose(), rig = new Rig();
+  for (const [clip, hit, hand] of [['jab', 0.42, BI.hdL], ['cross', 0.44, BI.hdR], ['hook', 0.46, BI.hdL], ['uppercut', 0.48, BI.hdR]] as const) {
+    sampleAction(p, clip, hit, hit);
+    rig.apply(p);
+    const pos = rig.wp[hand];
+    assert.ok(pos.z > 0.48 && pos.y > 1.3 && Math.abs(pos.x) < 0.12, clip);
+  }
+  sampleAction(p, 'spinKick', 0.45, 0.45);
+  rig.apply(p);
+  for (const turns of [1, 2]) {
+    const angle = attackRotation('spinKick', 0.45, 0.45, turns);
+    const foot = rig.wp[BI.ftR];
+    assert.ok(foot.z * Math.cos(angle) - foot.x * Math.sin(angle) > 0.8);
+  }
+  assert.ok(Math.abs(wrapAngle(attackRotation('whirl', 1, 0.3, 1.5))) < 1e-6);
+});
+
+test('повороты костей нормированы во всех клипах, на стене и в полёте', () => {
+  const p = new Pose(), rig = new Rig();
+  const check = (pose: Pose | Rig) => {
+    assert.ok(Number.isFinite(pose.hip.lengthSq()));
+    for (const q of pose.q) assert.ok(Math.abs(q.lengthSq() - 1) < 1e-5);
+  };
+  for (let frame = 0; frame <= 60; frame++) {
+    const x = frame / 60;
+    for (const clip of Object.keys(CLIPS) as ClipName[]) {
+      sampleAction(p, clip, x);
+      check(p);
+    }
+    applyCrawl(rig, p, x * TAU, 1, x * 2 - 1);
+    check(rig);
+    for (const hand of ['L', 'R'] as const) {
+      poseSwing(p, x * 2 - 1, x, hand, 1);
+      check(p);
+    }
+  }
+});
+
+group('Редактор анимаций');
+
+test('текст кнопки «Готово» восстанавливает все движения редактора', () => {
+  const a = new MotionSample(), b = new MotionSample();
+  for (const id of Object.keys(names)) {
+    const original = preset(id);
+    original.keys[0].rot.knL = [53.2, 0, 0];
+    const text = exportMotion(original), restored = parseMotion(text);
+    assert.equal(exportMotion(restored), text);
+    for (let frame = 0; frame <= 60; frame++) {
+      a.sample(original, frame / 60); b.sample(restored, frame / 60);
+      assert.deepEqual(b.hands, a.hands);
+      assert.deepEqual(b.pivot, a.pivot);
+      assert.ok(b.pose.hip.distanceTo(a.pose.hip) < 1e-8);
+      a.pose.q.forEach((q, i) => assert.ok(q.angleTo(b.pose.q[i]) < 1e-6, id));
+    }
+  }
+});
+
+test('плавный переход, удержание позы и возврат к началу цикла', () => {
+  const s = new MotionSample(), d = preset('custom');
+  d.keys[0].mm[1] = 0;
+  d.keys[1].mm[1] = 1000;
+  assert.equal(s.sample(d, 0.25).pose.hip.y, 0.25);
+  d.ease = 'smooth';
+  assert.equal(s.sample(d, 0.25).pose.hip.y, 0.15625);
+  d.ease = 'hold';
+  assert.equal(s.sample(d, 0.75).pose.hip.y, 0);
+  d.ease = 'linear'; d.loop = true; d.keys[1].at = 500;
+  assert.equal(s.sample(d, 0.75).pose.hip.y, 0.5);
+  assert.equal(s.sample(d, 1).pose.hip.y, 0);
+});
+
+test('импорт отклоняет битый текст, повтор ключа и неизвестные кости', () => {
+  const d = preset('run');
+  assert.throws(() => parseMotion('не JSON'));
+  assert.throws(() => parseMotion(exportMotion(d).replace('"knL":', '"fakeBone":')));
+  d.keys[1].at = 0;
+  assert.throws(() => parseMotion(exportMotion(d)));
+});
+
 group('Карта города (src/ui/cityMap.ts)');
 
 test('карта рисуется без canvas и не зовёт ctx с NaN', () => {

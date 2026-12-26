@@ -1,3 +1,19 @@
 <!doctype html>
-<html><head><meta charset="UTF-8" /><title>lab</title><style>body{margin:0;background:#222}</style></head>
-<body><canvas id="c"></canvas><script type="module" src="/src/dev/lab.ts"></script></body></html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Анимации</title>
+  <style>
+    body { margin: 0; background: #222; }
+    canvas { display: block; }
+    body.live { background: #121720; color: #eef4fc; display: grid; grid-template-rows: minmax(0,1fr) auto; height: 100dvh; font: 15px system-ui; }
+    .live canvas { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+    .live main { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 14px; }
+    .live select, .live button { font: inherit; background: #253041; border: 1px solid #495a71; border-radius: 7px; color: inherit; padding: 8px; cursor: pointer; }
+    .live input { vertical-align: middle; accent-color: #ef4756; }
+    .live button { background: #ba203b; border-color: #ba203b; min-width: 106px; }
+  </style>
+</head>
+<body><canvas id="c"></canvas><script type="module" src="/src/dev/lab.ts"></script></body>
+</html>

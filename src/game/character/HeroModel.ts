@@ -5,11 +5,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { after, enhance } from '../render/materials';
 import { mirrored, pair, type Prim, sculpt } from './BodySculptor';
 import { BI, type BoneName, HERO_RIG, Rig } from './Rig';
+import { ImportedSuit, type SuitId } from './ImportedSuit';
 import { SilkRibbons } from './SilkRibbons';
 import { addMaskLenses } from './SpiderDetails';
 
 export interface SuitPalette {
-  id: string;
+  id: SuitId;
   name: string;
   base: string;
   dark: string;
@@ -19,13 +20,10 @@ export interface SuitPalette {
   level: number;
 }
 
-/** Фанатские варианты костюма. Первый — классический красно-синий. */
+/** Два стартовых костюма. Идентификаторы прежних сохранений не меняются. */
 export const SUITS: SuitPalette[] = [
   { id: 'classic', name: 'Классический', base: '#a80f24', dark: '#102c78', light: '#f4f7ff', glow: '#111114', level: 1 },
-  { id: 'scarlet', name: 'Алый', base: '#c1121f', dark: '#7a1020', light: '#fff4f2', glow: '#14080a', level: 2 },
-  { id: 'black', name: 'Чёрный', base: '#16181d', dark: '#0c0d10', light: '#f2f2f2', glow: '#f4f4f4', level: 3 },
-  { id: 'night', name: 'Ночной', base: '#c8102e', dark: '#0e1c3a', light: '#eef3ff', glow: '#0a0a0c', level: 5 },
-  { id: 'gold', name: 'С золотом', base: '#d31212', dark: '#14224a', light: '#f6e7b2', glow: '#1a1208', level: 7 },
+  { id: 'miles', name: 'Майлз Моралес', base: '#191c28', dark: '#bb1022', light: '#f5f7ff', glow: '#e32a36', level: 1 },
 ];
 
 /** Мышцы героя. Координаты — в локальном пространстве костей, метры. */
@@ -34,28 +32,41 @@ const BODY: Prim[] = [
   ...pair('hips', [0.066, -0.056, -0.044], [0.074, 0.08, 0.068]),
   ...pair('hips', [0.074, -0.022, 0.012], [0.07, 0.076, 0.072]),
   { b: 'spine', ell: [0, 0.02, 0.002], r: [0.11, 0.12, 0.082] },
-  { b: 'spine', ell: [0, 0.115, 0], r: [0.116, 0.115, 0.084] },
+  { b: 'spine', ell: [0, 0.115, 0], r: [0.119, 0.12, 0.084] },
+  // Косые мышцы и три сужающиеся пары прямой мышцы живота.
+  ...pair('spine', [0.087, 0.085, 0.021], [0.038, 0.118, 0.054], [0, 0, -9]),
+  ...pair('spine', [0.033, 0.034, 0.067], [0.031, 0.055, 0.022]),
+  ...pair('spine', [0.036, 0.105, 0.073], [0.034, 0.037, 0.024]),
+  ...pair('spine', [0.039, 0.163, 0.076], [0.036, 0.032, 0.025]),
   { b: 'chest', ell: [0, 0.055, -0.004], r: [0.162, 0.155, 0.103] },
   { b: 'chest', ell: [0, 0.145, -0.012], r: [0.166, 0.085, 0.091] },
-  ...pair('chest', [0.075, 0.11, 0.065], [0.085, 0.06, 0.045], [0, 0, -8]),
-  ...pair('chest', [0.103, 0.045, -0.026], [0.05, 0.125, 0.06], [0, 0, -9]),
+  ...pair('chest', [0.081, 0.108, 0.068], [0.083, 0.068, 0.051], [0, -9, 9]),
+  ...pair('chest', [0.111, 0.035, -0.036], [0.058, 0.144, 0.064], [0, 0, -17]),
+  // Лопатки и продольные мышцы по обе стороны позвоночника.
+  ...pair('chest', [0.091, 0.122, -0.073], [0.075, 0.079, 0.037], [0, 12, -18]),
+  ...pair('spine', [0.034, 0.128, -0.064], [0.033, 0.161, 0.029]),
   ...pair('chest', [0.14, 0.14, -0.01], [0.075, 0.08, 0.075]),
   { b: 'chest', cone: [[0.03, 0.222, -0.02], [0.15, 0.186, -0.014]], r: [0.04, 0.047] },
   { b: 'chest', cone: [[-0.03, 0.222, -0.02], [-0.15, 0.186, -0.014]], r: [0.04, 0.047] },
   { b: 'neck', cone: [[0, -0.03, 0], [0, 0.075, 0.008]], r: [0.05, 0.047] },
   ...mirrored([
-    { b: 'uaL', ell: [0.003, -0.045, 0], r: [0.032, 0.045, 0.036] },
+    { b: 'uaL', ell: [0.009, -0.024, 0], r: [0.061, 0.089, 0.061], rot: [0, 0, -10] },
     { b: 'uaL', cone: [[0, -0.04, 0], [0, -0.265, 0]], r: [0.045, 0.035] },
-    { b: 'uaL', ell: [0.002, -0.14, 0.014], r: [0.04, 0.085, 0.037] },
-    { b: 'uaL', ell: [0.003, -0.13, -0.016], r: [0.04, 0.09, 0.035] },
+    { b: 'uaL', ell: [0.002, -0.152, 0.021], r: [0.043, 0.098, 0.039], rot: [-5, 0, 0] },
+    { b: 'uaL', ell: [0.005, -0.126, -0.022], r: [0.045, 0.111, 0.037] },
     { b: 'faL', cone: [[0, 0, 0], [0, -0.245, 0]], r: [0.038, 0.027] },
-    { b: 'faL', ell: [0.003, -0.066, 0.004], r: [0.043, 0.085, 0.04] },
+    { b: 'faL', ell: [0.008, -0.074, 0.008], r: [0.042, 0.094, 0.04], rot: [0, 0, 6] },
+    { b: 'faL', ell: [-0.014, -0.095, -0.01], r: [0.029, 0.106, 0.031], rot: [0, 0, -6] },
     { b: 'thL', cone: [[0, -0.03, 0], [0, -0.41, 0.002]], r: [0.078, 0.047] },
     { b: 'thL', ell: [0.006, -0.17, 0.022], r: [0.075, 0.17, 0.065] },
     { b: 'thL', ell: [0, -0.18, -0.024], r: [0.062, 0.16, 0.055] },
+    { b: 'thL', ell: [-0.023, -0.33, 0.029], r: [0.037, 0.082, 0.035], rot: [0, 0, -8] },
+    { b: 'thL', ell: [0.039, -0.224, 0.009], r: [0.041, 0.139, 0.052], rot: [0, 0, -6] },
     { b: 'knL', ell: [0, -0.004, 0.012], r: [0.048, 0.06, 0.048] },
     { b: 'knL', cone: [[0, -0.02, 0], [0, -0.37, -0.002]], r: [0.047, 0.035] },
-    { b: 'knL', ell: [0.002, -0.12, -0.026], r: [0.052, 0.12, 0.05] },
+    { b: 'knL', ell: [-0.014, -0.128, -0.029], r: [0.045, 0.116, 0.049], rot: [5, 0, 5] },
+    { b: 'knL', ell: [0.022, -0.104, -0.024], r: [0.036, 0.099, 0.042], rot: [3, 0, -6] },
+    { b: 'knL', ell: [0.016, -0.168, 0.019], r: [0.027, 0.139, 0.025], rot: [0, 0, -4] },
     { b: 'ftL', cone: [[0, 0.02, 0], [0, -0.034, -0.022]], r: [0.038, 0.034] },
     { b: 'ftL', cone: [[0, -0.04, 0], [0, -0.044, 0.1]], r: [0.034, 0.03] },
     { b: 'toL', cone: [[0.012, 0.002, 0], [0.012, -0.004, 0.056]], r: [0.026, 0.021] },
@@ -269,6 +280,12 @@ export class HeroModel {
   readonly pivot = new Group();
   readonly rig = new Rig(HERO_RIG);
   readonly ribbons = new SilkRibbons();
+  private readonly models = new Map<SuitId, ImportedSuit>();
+  private active?: ImportedSuit;
+  private suit = SUITS[0];
+  private readonly procedural: Mesh[] = [];
+  private readonly grip = { L: 0, R: 0 };
+  private readonly shot = { L: 0, R: 0 };
   private uniforms = {
     uBase: { value: new Color() }, uDark: { value: new Color() }, uLight: { value: new Color() }, uGlow: { value: new Color() }, uHurt: { value: 0 },
   };
@@ -283,7 +300,7 @@ export class HeroModel {
     this.root.add(this.pivot);
     this.pivot.add(rig.root);
 
-    const cell = detail === 'high' ? 0.0105 : 0.0145;
+    const cell = detail === 'high' ? 0.009 : 0.0145;
     const bodyGeo = sculpt(rig, BODY, { cell, blend: 0.009 });
     rig.createSkeleton();
 
@@ -325,6 +342,7 @@ export class HeroModel {
     });
     const acc = new SkinnedMesh(this.buildAccessories(), this.accMat);
     this.addSkin(acc);
+    this.procedural.push(body, head, acc);
 
     const handMat = this.accMat;
     const handGeo = (side: 1 | -1, fist: boolean) => {
@@ -386,7 +404,26 @@ export class HeroModel {
     return merged;
   }
 
+  async loadSuit(id: SuitId) {
+    if (this.models.has(id)) return;
+    const model = await ImportedSuit.load(this.rig, id);
+    this.models.set(id, model);
+    this.rig.root.add(model.root);
+    this.setSuit(this.suit);
+  }
+
+  hasSuit(id: SuitId) { return this.models.has(id); }
+
   setSuit(p: SuitPalette) {
+    this.suit = p;
+    this.active = this.models.get(p.id);
+    for (const model of this.models.values()) model.root.visible = model === this.active;
+    for (const mesh of this.procedural) mesh.visible = !this.active;
+    this.setGrip('L', this.grip.L, this.shot.L);
+    this.setGrip('R', this.grip.R, this.shot.R);
+    // Запасная геометрия нужна только при ошибке загрузки GLB.
+    if (this.active) return;
+    p = SUITS[0];
     this.uniforms.uBase.value.set(p.base);
     this.uniforms.uDark.value.set(p.dark);
     this.uniforms.uLight.value.set(p.light);
@@ -399,12 +436,20 @@ export class HeroModel {
 
   setHurt(v: number) {
     this.uniforms.uHurt.value = v;
+    this.active?.setHurt(v);
   }
 
   setFist(side: 'L' | 'R', fist: boolean) {
+    this.setGrip(side, fist ? 1 : 0);
+  }
+
+  setGrip(side: 'L' | 'R', amount: number, shot = 0) {
     const h = this.hands[side];
-    h.open.visible = !fist;
-    h.fist.visible = fist;
+    this.grip[side] = amount;
+    this.shot[side] = shot;
+    h.open.visible = !this.active && amount < 0.6;
+    h.fist.visible = !this.active && amount >= 0.6;
+    this.active?.setGrip(side, amount, shot);
   }
 
   /** Смещает модель так, чтобы плоскость ступней совпала с опорой. */
@@ -440,6 +485,7 @@ export class HeroModel {
   }
 
   dispose() {
+    for (const model of this.models.values()) model.dispose();
     this.root.traverse((o) => {
       const mesh = o as Mesh;
       if (mesh.isMesh) mesh.geometry.dispose();
@@ -453,7 +499,7 @@ const RIM = /* glsl */ `
   totalEmissiveRadiance += mix(uHazeColor, vec3(1.0), 0.2) * rimK * 0.16;
 }
 `;
-import { poseIdle } from './Poses';
+import { poseReady } from './HeroMotion';
 import { Pose } from './Rig';
 const IDLE_POSE = new Pose();
-poseIdle(IDLE_POSE, 0);
+poseReady(IDLE_POSE, 0);

@@ -125,6 +125,13 @@ export class Game {
     load(0.86, 'Шьём костюм');
     await new Promise((r) => setTimeout(r, 0));
     const g = new Game({ canvas, touch, save, settings, preset, auto, pipe, plan, phys, world, profile });
+    await Promise.all(SUITS.map(async ({ id }) => {
+      try {
+        await g.hero.loadSuit(id);
+      } catch (error) {
+        console.warn(`Не удалось загрузить костюм: ${id}`, error);
+      }
+    }));
     load(0.93, 'Настраиваем струны');
     await new Promise((r) => setTimeout(r, 0));
     g.enemies.warm(['thug', 'bat', 'gunner', 'agile', 'brute', 'boss']);
@@ -235,8 +242,7 @@ export class Game {
     E.on('xp', (x) => toast({ title: `+${x.amount} опыта`, kind: 'reward' }, 2200));
     E.on('levelUp', (l) => {
       this.audio.play('levelUp');
-      const suit = SUITS.find((s) => s.level === l.level);
-      toast({ title: `Уровень ${l.level}`, text: suit ? `Открыт костюм «${suit.name}» и очко улучшения` : 'Получено очко улучшения', kind: 'reward' }, 5200);
+      toast({ title: `Уровень ${l.level}`, text: 'Получено очко улучшения', kind: 'reward' }, 5200);
       this.enemies.hpScale = 1 + (l.level - 1) * 0.07;
       this.enemies.dmgScale = 1 + (l.level - 1) * 0.045;
     });

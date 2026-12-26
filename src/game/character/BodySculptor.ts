@@ -192,8 +192,22 @@ export function sculpt(rig: Rig | null, prims: Prim[], opts: SculptOptions): Buf
     const gl = Math.hypot(gx, gy, gz) || 1;
     nor.push(gx / gl, gy / gl, gz / gl);
   }
+  // Усредняем нормали по рёбрам четырёхугольников без смещения силуэта.
+  // Диагонали триангуляции не должны менять направление блика.
+  const smooth = new Float32Array(nor);
+  const blendEdge = (a: number, b: number) => {
+    a *= 3; b *= 3;
+    const dot = nor[a] * nor[b] + nor[a + 1] * nor[b + 1] + nor[a + 2] * nor[b + 2];
+    if (dot <= 0.5) return;
+    const weight = (dot - 0.5) * 0.5; // каждое ребро встречается дважды
+    for (let j = 0; j < 3; j++) {
+      smooth[a + j] += nor[b + j] * weight;
+      smooth[b + j] += nor[a + j] * weight;
+    }
+  };
   const quad = (a: number, b: number, d: number, e: number, flip: boolean) => {
     if (a < 0 || b < 0 || d < 0 || e < 0) return;
+    blendEdge(a, b); blendEdge(b, d); blendEdge(d, e); blendEdge(e, a);
     if (flip) index.push(a, d, b, a, e, d);
     else index.push(a, b, d, a, d, e);
   };
@@ -208,7 +222,8 @@ export function sculpt(rig: Rig | null, prims: Prim[], opts: SculptOptions): Buf
   const geo = new BufferGeometry();
   const n = pos.length / 3;
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  geo.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
+  geo.setAttribute('normal', new BufferAttribute(smooth, 3));
+  geo.normalizeNormals();
   geo.setIndex(n > 65535 ? new BufferAttribute(new Uint32Array(index), 1) : new BufferAttribute(new Uint16Array(index), 1));
 
   if (rig && !opts.rigid) {
@@ -229,7 +244,9 @@ export function sculpt(rig: Rig | null, prims: Prim[], opts: SculptOptions): Buf
       for (const p of list) {
         if (x < p.min[0] || y < p.min[1] || z < p.min[2] || x > p.max[0] || y > p.max[1] || z > p.max[2]) continue;
         const d = dist(p, x, y, z);
-        w[p.bone] += Math.exp(-Math.max(d, -0.01) / kw);
+        // Плавное затухание влияния кости вместо обрыва на границе бокса.
+        const t = Math.min(1, Math.max(0, (margin - d) / kw));
+        w[p.bone] += Math.exp(-Math.max(d, -0.01) / kw) * t * t * (3 - 2 * t);
       }
       let arm = 0, leg = 0, head = 0, sum = 0;
       for (let s = 0; s < 4; s++) {
