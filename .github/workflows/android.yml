@@ -1,0 +1,77 @@
+name: Сборка APK
+
+# Собирает Android-оболочку вокруг готовой игры (docs/index.html).
+# Готовый APK лежит в артефактах запуска и в релизе с тегом «apk»:
+# https://github.com/Nort8985/SpiderMan-FanMade/releases/latest/download/spiderman.apk
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/spider.html'
+      - 'public/**'
+      - 'README.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Сборка
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Игра в assets (та же сборка, что на сайте)
+        run: |
+          test -s docs/index.html
+          ls -lh docs/index.html
+
+      - name: Сборка APK
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Проверка подписи и размера
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          ls -lh "$APK"
+          "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$APK"
+
+      - name: APK (артефакт)
+        uses: actions/upload-artifact@v4
+        with:
+          name: spiderman-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: APK в релиз (постоянная ссылка)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view apk >/dev/null 2>&1 || gh release create apk \
+            --title "APK-оболочка" \
+            --notes "Установите один раз. Дальше игра обновляется из настроек — «Приложение» → «Обновить игру», без переустановки APK."
+          cp android/app/build/outputs/apk/release/app-release.apk spiderman.apk
+          gh release upload apk spiderman.apk --clobber

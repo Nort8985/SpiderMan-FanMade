@@ -3,6 +3,7 @@ import { Game } from './game/core/Game';
 import { Hud } from './ui/Hud';
 import { MapScreen } from './ui/MapScreen';
 import { ErrorScreen, HelpScreen, LoadingScreen, MainMenu, PauseMenu, SettingsScreen, UpgradesScreen } from './ui/Menus';
+import { initShell } from './ui/shell';
 import { ui, useUi } from './ui/store';
 import { TouchControls } from './ui/TouchControls';
 
@@ -38,6 +39,27 @@ export default function App() {
 
   useEffect(() => {
     if (game) (window as unknown as { __game: Game }).__game = game;
+  }, [game]);
+
+  // В APK кнопка «назад» сначала закрывает открытую панель и только потом выходит из игры.
+  useEffect(() => {
+    initShell();
+    (window as unknown as { __shellBack?: () => boolean }).__shellBack = () => {
+      const s = ui.get();
+      if (s.screen === 'settings' || s.screen === 'help') {
+        ui.set({ screen: s.back });
+        return true;
+      }
+      if (s.screen === 'map' || s.screen === 'upgrades') {
+        ui.set({ screen: 'pause' });
+        return true;
+      }
+      if (s.screen === 'pause') {
+        game?.resume();
+        return true;
+      }
+      return false;
+    };
   }, [game]);
 
   return (

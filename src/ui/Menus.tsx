@@ -6,6 +6,8 @@ import { UPGRADES, xpFor } from '../game/missions/Progress';
 import { goFullscreen, toggleFullscreen } from '../game/mobile/MobileControls';
 import { cn } from '../utils/cn';
 import { Choice, Sheet, Slider, SpiderMark, ThreadItem, ThreadMenu, Toggle } from './parts';
+import { AppTab } from './AppTab';
+import { hasShell } from './shell';
 import { ui, useUi } from './store';
 
 function useEsc(fn: () => void) {
@@ -133,7 +135,7 @@ export function PauseMenu({ game }: { game: Game }) {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-type Tab = 'graphics' | 'controls' | 'game' | 'keys' | 'audio';
+type Tab = 'graphics' | 'controls' | 'game' | 'keys' | 'audio' | 'app';
 
 export function SettingsScreen({ game }: { game: Game }) {
   useUi((s) => s.rev);
@@ -186,7 +188,12 @@ export function SettingsScreen({ game }: { game: Game }) {
     };
   }, [bind, game, s]);
 
-  const tabs: [Tab, string][] = [['graphics', 'Графика'], ['controls', 'Управление'], ['game', 'Игра'], ...(touch ? [] : ([['keys', 'Клавиши']] as [Tab, string][])), ['audio', 'Звук']];
+  const tabs: [Tab, string][] = [
+    ['graphics', 'Графика'], ['controls', 'Управление'], ['game', 'Игра'],
+    ...(touch ? [] : ([['keys', 'Клавиши']] as [Tab, string][])), ['audio', 'Звук'],
+    // Вкладка есть только в APK: в браузере обновлять нечего.
+    ...(hasShell() ? ([['app', 'Приложение']] as [Tab, string][]) : []),
+  ];
   const pad = game.input.pad.connected;
   const Q: Record<QualityName, string> = { low: 'низкое', medium: 'среднее', high: 'высокое', ultra: 'предельное' };
   return (
@@ -254,6 +261,7 @@ export function SettingsScreen({ game }: { game: Game }) {
           <button type="button" className="chip mt-4 self-start" onClick={() => upd(() => Object.assign(s.controls.keys, DEFAULT_KEYS))}>Вернуть стандартные</button>
         </div>
       )}
+      {tab === 'app' && <AppTab game={game} />}
       {tab === 'audio' && (
         <div className="rows">
           {([['master', 'Общая громкость'], ['music', 'Музыка'], ['sfx', 'Эффекты'], ['ambience', 'Город и машины']] as const).map(([k, name]) => (
