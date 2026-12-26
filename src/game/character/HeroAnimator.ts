@@ -6,10 +6,12 @@ import type { SwingState } from '../player/states/web';
 import type { CrawlState } from '../player/states/wall';
 import type { HeroModel } from './HeroModel';
 import {
-  applyCrawl, CLIPS, poseDive, posePerch, poseSwim, poseSwing, poseTuck, poseZip,
+  CLIPS, poseDive, posePerch, poseSwim, poseSwing, poseTuck, poseZip,
 } from './Poses';
 import { attackRotation, poseFightIdle, poseGlide, poseReady, poseRoll, poseStride, sampleAction } from './HeroMotion';
-import { BI, BONE_COUNT, Pose } from './Rig';
+import { MotionSample } from './MotionClip';
+import { MOTIONS } from './motions';
+import { BI, Pose } from './Rig';
 
 const UPPER = new Set([BI.spine, BI.chest, BI.neck, BI.head, BI.clL, BI.uaL, BI.faL, BI.hdL, BI.clR, BI.uaR, BI.faR, BI.hdR]);
 /** Длительность перехода в состояние, с. */
@@ -43,6 +45,10 @@ export class HeroAnimator {
   private turn = 0;
   private guardWeight = 0;
   private swimPhase = 0;
+  private readonly crawl = new MotionSample();
+  private crawlT = 0;
+  private crawlGripL = 0;
+  private crawlGripR = 0;
   private gripL = 0;
   private gripR = 0;
   private shot = 0;
@@ -62,7 +68,7 @@ export class HeroAnimator {
 
   private sample(out: Pose, dt: number) {
     const { p, tmp, time } = this;
-    const s = p.state.name, rig = this.model.rig;
+    const s = p.state.name;
     const hs = Math.hypot(p.vel.x, p.vel.z);
     switch (s) {
       case 'ground': {
@@ -107,10 +113,17 @@ export class HeroAnimator {
         out.add('chest', 2, this.turn * 12, -this.turn * 10).add('head', -12);
         break;
       case 'crawl': {
+        // Поза лазания собрана в редакторе анимаций: цикл идёт по времени из файла
+        // (1 с), поэтому часы клипа не зависят от пройденного пути. Стоя на стене
+        // герой замирает в текущем кадре, а не шагает на месте.
         const st = p.state as CrawlState;
-        applyCrawl(rig, tmp, p.phase, st.move, st.turn);
-        for (let i = 0; i < BONE_COUNT; i++) out.q[i].copy(rig.q[i]);
-        out.hip.copy(rig.hip);
+        const clip = MOTIONS.crawl;
+        const seconds = clip.durationMs / 1000;
+        this.crawlT = (this.crawlT + dt * saturate(st.move)) % seconds;
+        this.crawl.sample(clip, this.crawlT / seconds);
+        out.copy(this.crawl.pose);
+        this.crawlGripL = this.crawl.hands[0] / 100;
+        this.crawlGripR = this.crawl.hands[1] / 100;
         break;
       }
       case 'mantle':
@@ -229,10 +242,13 @@ export class HeroAnimator {
 
     const fight = s === 'attack' || (this.guard && s === 'ground' && !p.perched);
     const rest = s === 'ground' && !p.perched ? 0.17 + 0.38 * smoothstep(1, 8, p.speed) : 0;
+    // На стене хват кистей берётся из клипа лазания (в файле редактора — проценты).
+    const restL = s === 'crawl' ? this.crawlGripL : rest;
+    const restR = s === 'crawl' ? this.crawlGripR : rest;
     const shooting = p.overlay?.clip === 'webShotR' && p.overlay.t < 0.7;
     this.shot = damp(this.shot, shooting ? 1 : 0, 35, dt);
-    this.gripL = damp(this.gripL, fight || wantL ? 1 : rest, 27, dt);
-    this.gripR = damp(this.gripR, fight || wantR ? 1 : rest, 27, dt);
+    this.gripL = damp(this.gripL, fight || wantL ? 1 : restL, 27, dt);
+    this.gripR = damp(this.gripR, fight || wantR ? 1 : restR, 27, dt);
     model.setGrip('L', this.gripL);
     model.setGrip('R', this.gripR, this.shot);
     model.setHurt(p.hurtFlash * 0.8);

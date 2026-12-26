@@ -25,7 +25,8 @@ import { Stage } from '../src/game/missions/stages';
 import { Vector3 } from 'three';
 import { SUITS } from '../src/game/character/HeroModel';
 import { names, preset } from '../src/dev/editor/presets';
-import { exportMotion, MotionSample, parseMotion } from '../src/game/character/MotionClip';
+import { angles, exportMotion, MotionSample, parseMotion } from '../src/game/character/MotionClip';
+import { MOTIONS } from '../src/game/character/motions';
 import { BI, Pose, Rig } from '../src/game/character/Rig';
 import { applyCrawl, CLIPS, type ClipName, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
@@ -706,6 +707,57 @@ test('импорт отклоняет битый текст, повтор клю
   assert.throws(() => parseMotion(exportMotion(d).replace('"knL":', '"fakeBone":')));
   d.keys[1].at = 0;
   assert.throws(() => parseMotion(exportMotion(d)));
+});
+
+group('Лазание из редактора (src/game/character/motions.ts)');
+
+test('файл редактора перенесён без изменений: позы, длительность и интерполяция', () => {
+  const m = MOTIONS.crawl;
+  assert.equal(m.format, 'SpiderMotion/1');
+  assert.equal(m.target, 'crawl');
+  assert.equal(m.name, 'Лазание');
+  assert.equal(m.durationMs, 1000);
+  assert.equal(m.loop, true);
+  assert.equal(m.ease, 'linear');
+  assert.deepEqual(m.keys.map((k) => k.at), [0, 501]);
+  for (const k of m.keys) {
+    assert.deepEqual(k.mm, [0, -799, -65]);
+    assert.equal(Object.keys(k.rot).length, 17);
+    assert.deepEqual(k.hands, [0, 0, 0, 0]);
+  }
+  // Текст в модуле — ровно тот файл, который отдаёт редактор.
+  const source = readFileSync('src/game/character/motions.ts', 'utf8');
+  const from = source.indexOf('const CRAWL = `') + 'const CRAWL = `'.length;
+  const text = source.slice(from, source.indexOf('`;', from));
+  assert.equal(text, JSON.stringify(m));
+});
+
+test('поза как в редакторе: ключи точные, между ними линейно, шов цикла без скачка', () => {
+  const m = MOTIONS.crawl, s = new MotionSample();
+  // Углы после кватернионов приходят как -0, поэтому сравниваем с допуском.
+  const near = (at: number, bone: Parameters<typeof angles>[1], want: number[]) => {
+    const got = angles(s.sample(m, at).pose, bone);
+    assert.ok(got.every((v, i) => Math.abs(v - want[i]) < 1e-6), `${bone} @${at}: ${got}`);
+  };
+  near(0, 'knL', [128.7, 0, 0]);
+  near(0.501, 'knL', [58.6, 0, 0]);
+  near(0.501, 'faL', [-5.1, 0, 0]);
+  near(0.25, 'hips', [73, 0, 0]);
+  const mid = angles(s.sample(m, 0.25).pose, 'knL')[0];
+  assert.ok(mid > 58.6 && mid < 128.7, `полпути между ключами: ${mid}`);
+  const start = new MotionSample().sample(m, 0).pose, end = new MotionSample().sample(m, 1).pose;
+  end.q.forEach((q, i) => assert.ok(q.angleTo(start.q[i]) < 1e-6));
+  assert.ok(end.hip.distanceTo(start.hip) < 1e-9);
+});
+
+test('игра берёт лазание из клипа, поза общая для обоих костюмов', () => {
+  const animator = readFileSync('src/game/character/HeroAnimator.ts', 'utf8');
+  assert.ok(animator.includes("import { MOTIONS } from './motions'"));
+  assert.ok(animator.includes('this.crawl.sample(clip'));
+  assert.ok(!animator.includes('applyCrawl('), 'поза лазания должна идти из клипа редактора');
+  // Поза пишется в общий скелет героя, а обе модели-костюма садятся на его кости.
+  assert.ok(readFileSync('src/game/character/ImportedSuit.ts', 'utf8').includes('rig.bones'));
+  assert.equal(SUITS.length, 2);
 });
 
 group('Карта города (src/ui/cityMap.ts)');
