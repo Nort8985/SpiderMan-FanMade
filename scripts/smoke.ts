@@ -858,6 +858,16 @@ await (async () => {
 // ───────────────────────────── файлы ─────────────────────────────
 group('Структура проекта');
 
+test('офлайн-кэш на месте: service worker и его копирование в docs', () => {
+  const sw = readFileSync('public/sw.js', 'utf8');
+  assert.ok(sw.length > 500, 'sw.js подозрительно короткий');
+  for (const part of ['install', 'activate', 'fetch', 'caches.open']) assert.ok(sw.includes(part), `в sw.js нет «${part}»`);
+  assert.ok(!/importScripts\s*\(/.test(sw), 'sw.js тянет внешние скрипты — офлайн сломается');
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+  assert.ok(pkg.scripts['build:docs'].includes('docs/sw.js'), 'build:docs не копирует sw.js в docs');
+  assert.ok(readFileSync('src/main.tsx', 'utf8').includes('serviceWorker'), 'вход игры не регистрирует service worker');
+});
+
 test('в src нет забытых console.log и отладочных файлов вне src/dev', () => {
   const walk = (dir: string): string[] => {
     const out: string[] = [];
