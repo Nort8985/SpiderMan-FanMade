@@ -7,7 +7,7 @@
  * расширения в импортах игры. Ничего не собирается и не пишется на диск.)
  */
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { clamp, damp, easeInOut, hash01, lerp, RNG, saturate, smoothstep, TAU, wrapAngle } from '../src/game/core/math';
 import { DIFFICULTY, defaultSettings, keyLabel, mergeSettings, type Difficulty } from '../src/game/core/Settings';
@@ -725,6 +725,15 @@ test('в src нет забытых console.log и отладочных файл�
   const files = walk('src').filter((f) => !f.startsWith('src/dev/'));
   assert.ok(files.length > 60, `файлов найдено ${files.length}`);
   for (const f of files) assert.ok(f.endsWith('.ts') || f.endsWith('.tsx'), `странный файл ${f}`);
+});
+
+test('офлайн-кэш на месте: service worker и его копирование в docs', () => {
+  const sw = readFileSync('public/sw.js', 'utf8');
+  assert.ok(sw.length > 500, 'sw.js подозрительно короткий');
+  for (const part of ['install', 'activate', 'fetch', 'caches.open']) assert.ok(sw.includes(part), `в sw.js нет «${part}»`);
+  assert.ok(!/importScripts\s*\(/.test(sw), 'sw.js тянет внешние скрипты — офлайн сломается');
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+  assert.ok(pkg.scripts['build:docs'].includes('docs/sw.js'), 'build:docs не копирует sw.js в docs');
 });
 
 // ───────────────────────────── итог ─────────────────────────────
