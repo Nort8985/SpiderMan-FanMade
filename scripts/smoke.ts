@@ -648,6 +648,67 @@ await (async () => {
   });
 })();
 
+// ───────────────────────────── оболочка APK ─────────────────────────────
+group('Мост к Android-оболочке (src/ui/shell.ts)');
+
+await (async () => {
+  const def = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value });
+  // Сначала — браузер: оболочки нет, вкладка «Приложение» не должна появляться.
+  def('window', {});
+  const shell = await import('../src/ui/shell');
+  def('window', {});
+
+  test('без оболочки мост молчит и не падает', () => {
+    assert.equal(shell.hasShell(), false, 'в браузере оболочка не должна находиться');
+    assert.equal(shell.shellState().info, null);
+    shell.updateGame();
+    shell.resetGame();
+    assert.equal(shell.shellState().busy, false, 'без оболочки запустилось обновление');
+  });
+
+  test('даты и размеры читаются по-русски', () => {
+    assert.equal(shell.when(0), '—');
+    assert.equal(shell.megabytes(0), '—');
+    assert.equal(shell.megabytes(5 * 1024 * 1024), '5.0 МБ');
+    const d = new Date(2026, 11, 25, 14, 5).getTime();
+    assert.equal(shell.when(d), '25.12, 14:05');
+  });
+
+  test('с оболочкой приходят прогресс и итог обновления', () => {
+    const calls: string[] = [];
+    const info = { mode: 'update', bytes: 5_800_000, savedAt: 1, checkedAt: 2, hash: 'abc', shellVersion: '1.2', url: 'https://nort8985.github.io/SpiderMan-FanMade/index.html' };
+    const host: Record<string, unknown> = {
+      SpiderShell: {
+        info: () => JSON.stringify(info),
+        update: () => calls.push('update'),
+        resetContent: () => calls.push('reset'),
+        reload: () => calls.push('reload'),
+        openExternal: (u: string) => calls.push('open:' + u),
+      },
+    };
+    def('window', host);
+    // Модуль читает window каждый раз, поэтому подмены достаточно.
+    assert.equal(shell.hasShell(), true, 'оболочка не видна');
+    shell.initShell();
+    assert.equal(shell.shellState().info?.mode, 'update');
+    shell.updateGame();
+    assert.deepEqual(calls, ['update'], 'кнопка обновления не позвала оболочку');
+    const emit = host.__shell as (json: string) => void;
+    emit(JSON.stringify({ kind: 'start' }));
+    assert.equal(shell.shellState().busy, true, 'обновление не началось');
+    emit(JSON.stringify({ kind: 'progress', value: 0.4, text: 'Скачивание игры: 2 МБ' }));
+    assert.ok(Math.abs(shell.shellState().progress - 0.4) < 1e-9);
+    emit(JSON.stringify({ kind: 'done', ok: true, changed: true, text: 'Игра обновлена', info }));
+    assert.equal(shell.shellState().busy, false, 'обновление не завершилось');
+    assert.equal(shell.shellState().result, 'ok');
+    assert.equal(shell.shellState().text, 'Игра обновлена');
+    shell.resetGame();
+    assert.deepEqual(calls, ['update', 'reset'], 'сброс не дошёл до оболочки');
+    emit('не json');
+    assert.equal(shell.shellState().result, 'ok', 'мусорное событие сломало состояние');
+  });
+})();
+
 // ───────────────────────────── файлы ─────────────────────────────
 group('Структура проекта');
 
