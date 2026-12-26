@@ -117,19 +117,9 @@ class GameUpdater(private val ctx: Context) {
                 } finally {
                     conn.disconnect()
                 }
-            } catch (e: java.net.UnknownHostException) {
-                // Самая частая причина: интернета нет. Игра при этом полностью работает.
-                tmp.delete()
-                onDone(false, "Нет интернета. Игра работает и без него — обновление попробуйте позже", false)
-            } catch (e: java.net.SocketTimeoutException) {
-                tmp.delete()
-                onDone(false, "Сайт не ответил вовремя — проверьте связь и попробуйте ещё раз", false)
-            } catch (e: java.io.IOException) {
-                tmp.delete()
-                onDone(false, "Связь оборвалась во время скачивания — попробуйте ещё раз", false)
             } catch (e: Exception) {
                 tmp.delete()
-                onDone(false, "Не удалось скачать обновление: ${e.javaClass.simpleName}", false)
+                onDone(false, "Не удалось скачать: ${e.javaClass.simpleName}", false)
             }
         }.apply { isDaemon = true }.start()
     }

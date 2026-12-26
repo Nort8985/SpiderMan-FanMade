@@ -303,7 +303,8 @@ export function UpgradesScreen({ game }: { game: Game }) {
       <h3 className="mb-3 mt-9 font-display text-3xl font-extrabold uppercase">Костюмы</h3>
       <div className="flex flex-wrap gap-3 pb-6">
         {SUITS.map((s) => {
-          const open = s.level <= p.level;
+          const missing = !game.hero.hasSuit(s.id);
+          const open = !missing && s.level <= p.level;
           return (
             <button key={s.id} type="button" disabled={!open} onClick={() => { game.audio.play('ui'); game.wearSuit(s.id); }} className={cn('suit', p.suit === s.id && 'suit-on')}>
               <svg viewBox="0 0 64 48" className="h-14 w-20" aria-hidden="true">
@@ -314,11 +315,18 @@ export function UpgradesScreen({ game }: { game: Game }) {
                 <circle cx="32" cy="30" r="3" fill="#111" />
               </svg>
               <b>{s.name}</b>
-              <em>{open ? (p.suit === s.id ? 'Надет' : 'Надеть') : `С уровня ${s.level}`}</em>
+              <em>{missing ? 'Не загружен' : open ? (p.suit === s.id ? 'Надет' : 'Надеть') : `С уровня ${s.level}`}</em>
             </button>
           );
         })}
       </div>
+      <p className="text-xs opacity-70">
+        <a href="https://sketchfab.com/3d-models/the-amazing-spider-man-2-spider-man-def66432d0434cceb2e2ad260a94b5af" target="_blank" rel="noreferrer">The Amazing Spider-Man 2 Spider-Man</a>
+        {' · fredbear1211'}<br />
+        <a href="https://sketchfab.com/3d-models/miles-morales-blender-cycles-with-rig-5d812244f02c402ba7d0747338d2183e" target="_blank" rel="noreferrer">Miles Morales — Blender Cycles with Rig</a>
+        {' · Darth_Ir0n'}<br />{'Обе модели: '}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+        {' · Скелет и материалы адаптированы для игры.'}
+      </p>
     </Sheet>
   );
 }

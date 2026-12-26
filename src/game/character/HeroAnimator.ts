@@ -6,8 +6,9 @@ import type { SwingState } from '../player/states/web';
 import type { CrawlState } from '../player/states/wall';
 import type { HeroModel } from './HeroModel';
 import {
-  applyCrawl, CLIPS, poseDive, poseFall, poseGuard, poseIdle, poseLocomotion, posePerch, poseSwim, poseSwing, poseTuck, poseZip,
+  applyCrawl, CLIPS, poseDive, posePerch, poseSwim, poseSwing, poseTuck, poseZip,
 } from './Poses';
+import { attackRotation, poseFightIdle, poseGlide, poseReady, poseRoll, poseStride, sampleAction } from './HeroMotion';
 import { BI, BONE_COUNT, Pose } from './Rig';
 
 const UPPER = new Set([BI.spine, BI.chest, BI.neck, BI.head, BI.clL, BI.uaL, BI.faL, BI.hdL, BI.clR, BI.uaR, BI.faR, BI.hdR]);
@@ -15,8 +16,6 @@ const UPPER = new Set([BI.spine, BI.chest, BI.neck, BI.head, BI.clL, BI.uaL, BI.
 const BLEND: Record<string, number> = { ground: 0.16, air: 0.18, swing: 0.17, zip: 0.12, wallrun: 0.14, crawl: 0.18, mantle: 0.08, vault: 0.08, roll: 0.09, attack: 0.05, swim: 0.2, stun: 0.05, down: 0.25 };
 
 const _m = new Matrix4();
-const _a = new Vector3();
-const _b = new Vector3();
 const _q = new Quaternion();
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -37,6 +36,18 @@ export class HeroAnimator {
   private drop = 0;
   private look = 0;
   private lookP = 0;
+  private previousStateT = 0;
+  private spinSource?: Player['spin'];
+  private spinMove?: AttackState['args'];
+  private previousYaw = 0;
+  private turn = 0;
+  private guardWeight = 0;
+  private swimPhase = 0;
+  private gripL = 0;
+  private gripR = 0;
+  private shot = 0;
+  private readonly dirL = new Vector3();
+  private readonly dirR = new Vector3();
   private armL = 0;
   private armR = 0;
   private model: HeroModel;
@@ -45,7 +56,8 @@ export class HeroAnimator {
   constructor(model: HeroModel, p: Player) {
     this.model = model;
     this.p = p;
-    poseIdle(this.cur, 0);
+    this.previousYaw = p.yaw;
+    poseReady(this.cur, 0);
   }
 
   private sample(out: Pose, dt: number) {
@@ -58,14 +70,17 @@ export class HeroAnimator {
           posePerch(out, time);
           break;
         }
-        if (this.guard && hs < 1.2) poseGuard(tmp, time);
-        else poseIdle(tmp, time);
-        if (hs < 0.15) out.copy(tmp);
-        else {
-          poseLocomotion(out, p.phase, hs);
-          const k = smoothstep(0.15, 1.3, hs);
-          if (k < 1) out.mix(tmp, out, k);
+        poseReady(out, time);
+        if (this.guardWeight > 0.001) {
+          poseFightIdle(tmp, time);
+          out.mix(out, tmp, this.guardWeight);
         }
+        if (hs > 0.08) {
+          poseStride(tmp, p.phase, hs);
+          out.mix(out, tmp, smoothstep(0.08, 1.45, hs));
+        }
+        out.add('spine', 0, 6 * this.turn, -8 * this.turn).add('chest', 0, 9 * this.turn, -4 * this.turn);
+        out.add('head', 0, 5 * this.turn, 5 * this.turn);
         break;
       }
       case 'air': {
@@ -74,8 +89,9 @@ export class HeroAnimator {
           break;
         }
         CLIPS.jump.sample(out, 1);
-        poseFall(tmp, time, saturate((-p.vel.y - 4) / 30));
-        out.mix(out, tmp, smoothstep(5, -7, p.vel.y));
+        poseGlide(tmp, time, saturate((-p.vel.y - 4) / 30));
+        out.mix(out, tmp, smoothstep(6, -7, p.vel.y));
+        out.add('chest', 0, 12 * this.turn, -14 * this.turn).add('hips', 0, -7 * this.turn, -5 * this.turn);
         break;
       }
       case 'swing': {
@@ -84,10 +100,11 @@ export class HeroAnimator {
         break;
       }
       case 'zip':
-        poseZip(out, time);
+        poseZip(out, p.stateT);
         break;
       case 'wallrun':
-        poseLocomotion(out, p.phase, clamp((p.state as unknown as { speed: number }).speed, 7, 13));
+        poseStride(out, p.phase, clamp(p.speed, 6, 14), 1);
+        out.add('chest', 2, this.turn * 12, -this.turn * 10).add('head', -12);
         break;
       case 'crawl': {
         const st = p.state as CrawlState;
@@ -98,34 +115,36 @@ export class HeroAnimator {
       }
       case 'mantle':
       case 'vault':
-        CLIPS[s].sample(out, p.stateT / (p.state as unknown as { dur: number }).dur);
+        sampleAction(out, s, p.stateT / (p.state as unknown as { dur: number }).dur);
         break;
       case 'roll':
-        poseTuck(out, 1);
+        poseRoll(out, p.spin.t);
         break;
       case 'attack': {
         const st = p.state as AttackState;
-        if (st.slamming) CLIPS.slam.sample(out, Math.min(1, p.stateT / 0.3));
-        else CLIPS[st.args.clip].sample(out, st.progress);
+        if (st.slamming) sampleAction(out, 'slam', p.stateT / 0.3);
+        else sampleAction(out, st.args.clip, st.progress, st.args.hitAt);
         break;
       }
       case 'swim':
-        poseSwim(out, time, saturate(hs / 4));
+        this.swimPhase += dt * (2.4 + 4.6 * saturate(hs / 4));
+        poseSwim(out, this.swimPhase, saturate(hs / 4));
         break;
       case 'stun':
-        CLIPS.hit.sample(out, Math.min(1, p.stateT / 0.34));
+        sampleAction(out, 'hit', p.stateT / 0.32);
         break;
       default:
         CLIPS.getUp.sample(out, 0);
-        out.hip.y = -0.8;
-        out.set('hips', -84, 0, 0).set('head', 10, 24, 0).set('uaL', 10, 0, 62).set('uaR', 24, 0, -48);
+        out.hip.y = -0.81 + 0.004 * Math.sin(time * 2);
+        out.set('hips', -86, 0, 0).set('spine', 2).set('head', 10, 30, 0);
+        out.set('uaL', 3, 0, 62).set('faL', -9).set('uaR', 6, 0, -45).set('faR', -17);
+        out.set('thL', -9, 0, 14).set('knL', 11).set('thR', -24, 0, -23).set('knR', 38);
     }
     // Сальто поверх полётных поз группирует тело.
     if (p.spin.t < 1 && s !== 'roll' && s !== 'attack') {
       poseTuck(tmp, p.spin.axis === 'y' ? 0.5 : 1);
       out.mix(out, tmp, Math.sin(Math.PI * Math.min(1, p.spin.t * 1.05)) * (p.spin.axis === 'y' ? 0.5 : 0.94));
     }
-    void dt;
   }
 
   update(dt: number, camYaw: number, camPitch: number) {
@@ -133,18 +152,26 @@ export class HeroAnimator {
     const rig = model.rig;
     this.time += dt;
     const s = p.state.name;
-    const key = s === 'attack' ? 'attack' + (p.state as AttackState).args.clip + p.stateT.toFixed(0) : s + (p.diving ? 'D' : '') + (p.perched ? 'P' : '');
-    if (key !== this.key) {
+    const yawRate = dt > 0 ? wrapAngle(p.yaw - this.previousYaw) / dt : 0;
+    this.previousYaw = p.yaw;
+    this.turn = damp(this.turn, clamp(yawRate / 5, -1, 1) * smoothstep(0.5, 6, p.speed), 9, dt);
+    this.guardWeight = damp(this.guardWeight, this.guard ? 1 : 0, 10, dt);
+    // Смена комбо, включая повтор того же удара. Длинный клип не перезапускается на 0.5 с.
+    const key = s === 'attack' ? 'attack:' + (p.state as AttackState).args.clip : s + (p.diving ? 'D' : '') + (p.perched ? 'P' : '');
+    const restart = p.stateT < this.previousStateT;
+    this.previousStateT = p.stateT;
+    if (key !== this.key || restart) {
       this.from.copy(this.cur);
       this.t = 0;
-      this.dur = p.diving ? 0.3 : BLEND[s] ?? 0.15;
+      const landing = p.overlay?.clip === 'landHero' || p.overlay?.clip === 'landSoft';
+      this.dur = landing ? 0.065 : p.diving ? 0.22 : BLEND[s] ?? 0.15;
       this.key = key;
     }
     this.sample(this.tgt, dt);
     if (p.overlay) {
       const { clip, t, upper } = p.overlay;
-      CLIPS[clip].sample(this.tmp, t);
-      const w = Math.min(1, t * 9) * smoothstep(1, 0.72, t);
+      sampleAction(this.tmp, clip, t);
+      const w = smoothstep(0, 0.1, t) * smoothstep(1, 0.75, t);
       if (upper) {
         for (const i of UPPER) this.tgt.q[i].slerp(this.tmp.q[i], w);
       } else this.tgt.mix(this.tgt, this.tmp, w);
@@ -156,11 +183,19 @@ export class HeroAnimator {
     rig.apply(this.cur);
 
     // Корень модели: положение, ориентация и сальто.
-    this.drop = damp(this.drop, s === 'roll' ? 0.4 : 0, 18, dt);
+    const rollDrop = 0.29 + 0.18 * Math.sin(Math.PI * p.spin.t);
+    this.drop = damp(this.drop, s === 'roll' ? rollDrop : 0, 24, dt);
     model.root.position.copy(p.pos).add(p.offset);
     model.root.quaternion.copy(p.quat);
     model.pivot.position.set(0, -this.drop, 0);
-    model.pivot.quaternion.setFromAxisAngle(p.spin.axis === 'x' ? X : p.spin.axis === 'y' ? Y : Z, p.spin.angle);
+    // Если комбо прервали, заканчиваем тот же поворот, а не переходим на другую кривую.
+    if (this.spinSource !== p.spin) {
+      this.spinSource = p.spin;
+      this.spinMove = s === 'attack' && p.spin.axis === 'y' ? (p.state as AttackState).args : undefined;
+    }
+    const move = this.spinMove;
+    const angle = move?.spinY ? attackRotation(move.clip, p.spin.t * 0.8, move.hitAt, move.spinY) : p.spin.angle;
+    model.pivot.quaternion.setFromAxisAngle(p.spin.axis === 'x' ? X : p.spin.axis === 'y' ? Y : Z, angle);
     model.setFootOffset(p.foot);
     model.root.updateWorldMatrix(false, false);
     model.pivot.updateWorldMatrix(false, false);
@@ -186,26 +221,31 @@ export class HeroAnimator {
     const wantL = p.web.targetOf('L'), wantR = p.web.targetOf('R');
     this.armL = damp(this.armL, wantL ? 1 : 0, wantL ? 22 : 12, dt);
     this.armR = damp(this.armR, wantR ? 1 : 0, wantR ? 22 : 12, dt);
-    if (wantL || wantR) {
+    if (this.armL > 0.01 || this.armR > 0.01) {
       _m.copy(rig.root.matrixWorld).invert();
-      this.reach(BI.uaL, wantL, this.armL);
-      this.reach(BI.uaR, wantR, this.armR);
+      this.reach(BI.uaL, wantL, this.dirL, this.armL);
+      this.reach(BI.uaR, wantR, this.dirR, this.armR);
     }
 
-    const fight = s === 'attack' || (this.guard && s === 'ground');
-    model.setFist('L', fight || !!wantL);
-    model.setFist('R', fight || !!wantR);
+    const fight = s === 'attack' || (this.guard && s === 'ground' && !p.perched);
+    const rest = s === 'ground' && !p.perched ? 0.17 + 0.38 * smoothstep(1, 8, p.speed) : 0;
+    const shooting = p.overlay?.clip === 'webShotR' && p.overlay.t < 0.7;
+    this.shot = damp(this.shot, shooting ? 1 : 0, 35, dt);
+    this.gripL = damp(this.gripL, fight || wantL ? 1 : rest, 27, dt);
+    this.gripR = damp(this.gripR, fight || wantR ? 1 : rest, 27, dt);
+    model.setGrip('L', this.gripL);
+    model.setGrip('R', this.gripR, this.shot);
     model.setHurt(p.hurtFlash * 0.8);
     rig.commit();
     model.root.updateMatrixWorld(true);
   }
 
-  private reach(upper: number, target: Vector3 | null, w: number) {
-    if (!target || w < 0.02) return;
+  private reach(upper: number, target: Vector3 | null, last: Vector3, w: number) {
+    if (w < 0.01) return;
     const rig = this.model.rig;
-    _a.copy(target).applyMatrix4(_m).sub(rig.wp[upper]).normalize();
+    if (target) last.copy(target).applyMatrix4(_m).sub(rig.wp[upper]).normalize();
+    if (!last.lengthSq()) return;
     rig.q[upper + 1].slerp(_q.setFromAxisAngle(X, -9 * DEG), w * 0.85);
-    _b.copy(_a);
-    rig.aim(upper, _b, w * 0.96);
+    rig.aim(upper, last, w * 0.96);
   }
 }

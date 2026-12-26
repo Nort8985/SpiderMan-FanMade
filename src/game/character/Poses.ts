@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
-import { easeIn, easeInOut, easeOut, lerp, saturate, smoothstep, TAU } from '../core/math';
-import { BI, mirrorSpec, Pose, type PoseSpec, type Rig } from './Rig';
+import { easeIn, easeInOut, easeOut, lerp, smoothstep, TAU } from '../core/math';
+import { BI, Pose, type PoseSpec, type Rig } from './Rig';
 
 // ─────────────────────────────── Циклические анимации ───────────────────────────────
 
@@ -78,69 +78,73 @@ export function poseFall(p: Pose, t: number, wind: number) {
 }
 
 export function poseDive(p: Pose, t: number) {
-  const f = Math.sin(t * 13) * 1.6;
-  p.reset().spec({
-    hips: [2, 0, 0], spine: [-4, 0, 0], chest: [-6, 0, 0], neck: [-10, 0, 0], head: [-26, 0, 0],
-    uaL: [30 + f, 0, 15], faL: [-8, 0, 0], uaR: [30 - f, 0, -15], faR: [-8, 0, 0],
-    thL: [5 + f, 0, 2], knL: [7, 0, 0], ftL: [42, 0, 0], thR: [0 - f, 0, -2], knR: [11, 0, 0], ftR: [42, 0, 0],
-  });
+  const flutter = Math.sin(t * 11), bank = Math.sin(t * 2.8);
+  p.reset().set('hips', 4, 4 * bank, 3 * bank).set('spine', -9, -4 * bank).set('chest', -8, 0, -6 * bank);
+  p.set('neck', -10).set('head', -26, 4 * bank);
+  p.set('uaL', 34 + 3 * flutter, -16, 23 + 6 * bank).set('faL', -13).set('hdL', 14 + 5 * flutter);
+  p.set('uaR', 31 - 3 * flutter, 16, -23 + 6 * bank).set('faR', -10).set('hdR', 14 - 5 * flutter);
+  p.set('thL', 2 + 5 * bank, 0, 5).set('knL', 12 + 6 * bank).set('ftL', 38);
+  p.set('thR', -4 - 5 * bank, 0, -4).set('knR', 17 - 6 * bank).set('ftR', 39);
 }
 
-/** Раскачивание. u: -1 — падение в начале дуги, 0 — нижняя точка, +1 — взлёт в конце дуги. */
+/** Вход в дугу, поджимание ног под нагрузкой, выброс ног на подъёме. */
 export function poseSwing(p: Pose, u: number, t: number, hold: 'L' | 'R', tension: number) {
-  const a = saturate(-u), b = saturate(u), m = 1 - a - b;
-  const sway = Math.sin(t * 2.3) * 2;
-  const s: PoseSpec = {
-    hips: [-10 * a + 4 * m + 6 * b, 0, 4], spine: [-9 * a + 2 * m + 16 * b, 0, 2], chest: [-10 * a - 6 * m + 8 * b, -8, 3],
-    neck: [4 * a - 4 * b, 4, 0], head: [6 * a - 6 * m - 14 * b, 4, 0],
-    uaR: [-20, 0, -160], faR: [-8, 0, 0],
-    uaL: [34 * a + 22 * m - 46 * b, 0, 30 * a + 38 * m + 52 * b], faL: [-18 * a - 34 * m - 42 * b, 0, 0], hdL: [-8, 0, 0],
-    thL: [22 * a - 46 * m - 96 * b + sway, 0, 5], knL: [30 * a + 88 * m + 26 * b, 0, 0], ftL: [34, 0, 0],
-    thR: [30 * a - 14 * m - 72 * b - sway, 0, -5], knR: [62 * a + 74 * m + 52 * b, 0, 0], ftR: [34, 0, 0],
-  };
-  p.reset().spec(hold === 'R' ? s : mirrorSpec(s));
-  // Перегрузка в нижней точке сжимает тело.
-  p.add('spine', tension * 7).add('head', -tension * 6);
+  const right = hold === 'R', sign = right ? 1 : -1;
+  const entry = smoothstep(0, -1, u), rise = smoothstep(0, 1, u);
+  const mid = 1 - entry - rise, load = mid * tension, sway = Math.sin(3 * t);
+  p.reset().set('hips', -16 * entry + 11 * rise, sign * (15 - 29 * rise), 7 * sign);
+  p.set('spine', -9 * entry + 14 * load + 16 * rise, -sign * 8, sign * 5);
+  p.set('chest', -14 * entry - 8 * mid + 8 * rise, sign * (-22 + 37 * rise), -4 * sign);
+  p.set('neck', 6 * entry - 9 * rise, sign * 6).set('head', 8 * entry - 14 * mid - 24 * rise, sign * 7, -5 * sign);
+  p.set(right ? 'clR' : 'clL', 0, sign * 10, -sign * 15);
+  p.set(right ? 'uaR' : 'uaL', -153 + 24 * entry - 20 * rise, 0, -sign * 14);
+  p.set(right ? 'faR' : 'faL', -28 + 20 * tension).set(right ? 'hdR' : 'hdL', -6, 12 * sign);
+  p.set(right ? 'uaL' : 'uaR', 52 * entry + 22 * mid - 86 * rise, -sign * 12, sign * (42 + 19 * mid + 4 * sway));
+  p.set(right ? 'faL' : 'faR', -18 - 30 * mid - 12 * rise).set(right ? 'hdL' : 'hdR', 18 - 33 * rise);
+  p.set(right ? 'thL' : 'thR', 15 * entry - 65 * mid - 109 * rise - 11 * load + 4 * sway, 6 * sign, 16 * sign);
+  p.set(right ? 'knL' : 'knR', 48 * entry + 89 * mid + 16 * load + 24 * rise).set(right ? 'ftL' : 'ftR', 29 - 23 * rise);
+  p.set(right ? 'thR' : 'thL', 23 * entry - 6 * mid - 59 * rise - 4 * sway, -8 * sign, -sign * 9);
+  p.set(right ? 'knR' : 'knL', 22 * entry + 56 * mid + 81 * rise).set(right ? 'ftR' : 'ftL', 36);
 }
 
-/** Подтягивание по двум нитям: тело вытянуто вдоль движения. */
 export function poseZip(p: Pose, t: number) {
-  const f = Math.sin(t * 15) * 1.5;
-  p.reset().spec({
-    hips: [2, 0, 0], spine: [-6, 0, 0], chest: [-8, 0, 0], neck: [-12, 0, 0], head: [-34, 0, 0],
-    uaL: [-168, 0, 14], faL: [-12, 0, 0], uaR: [-168, 0, -14], faR: [-12, 0, 0],
-    thL: [-26 + f, 0, 4], knL: [64, 0, 0], ftL: [38, 0, 0], thR: [8 - f, 0, -4], knR: [22, 0, 0], ftR: [38, 0, 0],
-  });
+  const launch = smoothstep(0.02, 0.26, t), ripple = Math.sin(15 * t) * 3;
+  p.reset().set('hips', 15 - 17 * launch, 6).set('spine', 10 - 19 * launch).set('chest', -12, -9);
+  p.set('neck', -14).set('head', -21 - launch * 10);
+  p.set('uaL', -116 - 51 * launch, 0, 14).set('faL', -27 + launch * 19).set('hdL', -18);
+  p.set('uaR', -123 - 44 * launch, 0, -18).set('faR', -25 + launch * 17).set('hdR', -18);
+  p.set('thL', -92 + 68 * launch + ripple, 0, 13).set('knL', 114 - 58 * launch).set('ftL', 31);
+  p.set('thR', -32 + 40 * launch - ripple, 0, -6).set('knR', 71 - 59 * launch).set('ftR', 38);
 }
 
 export function posePerch(p: Pose, t: number) {
-  const b = Math.sin(t * 1.6);
+  const b = Math.sin(t * 1.6), shift = Math.sin(t * 0.78);
   p.reset().spec({
-    hip: [0, -0.56 + b * 0.004, -0.05], hips: [30, 0, 0], spine: [20 + b, 0, 0], chest: [12 + b, 0, 0], neck: [-14, 0, 0], head: [-38, Math.sin(t * 0.5) * 14, 0],
-    uaL: [-58, 0, 2], faL: [-14, 0, 0], hdL: [30, 0, 0], uaR: [-44, 0, -26], faR: [-62, 0, 0], hdR: [-10, 0, 0],
-    thL: [-128, 26, 34], knL: [138, 0, 0], ftL: [-24, 0, -10], thR: [-128, -26, -34], knR: [138, 0, 0], ftR: [-24, 0, 10],
+    hip: [0.024 * shift, -0.55 + b * 0.009, -0.05], hips: [30, -8, shift * 3], spine: [20 + b, 6, 2], chest: [10 + b, 8 * shift, -4], neck: [-14, 0, 0], head: [-38, Math.sin(t * 0.5) * 14, 0],
+    uaL: [-58, 0, 2], faL: [-14, 0, 0], hdL: [30, 0, 0], uaR: [-38 + 4 * shift, 8, -31], faR: [-69 - 4 * shift, 0, 0], hdR: [-10, 0, 0],
+    thL: [-128, 26, 34], knL: [138, 0, 0], ftL: [-24, 0, -10], thR: [-120, -28, -38], knR: [142, 0, 0], ftR: [-24, 0, 10],
   });
 }
 
 export function poseTuck(p: Pose, k = 1) {
   p.reset().spec({
     hips: [4, 0, 0], spine: [26 * k, 0, 0], chest: [20 * k, 0, 0], neck: [10 * k, 0, 0], head: [16 * k, 0, 0],
-    uaL: [-58 * k, 0, 16], faL: [-84 * k, 0, 0], uaR: [-58 * k, 0, -16], faR: [-84 * k, 0, 0],
+    uaL: [-76 * k, -18, 19], faL: [-64 * k, 0, 0], uaR: [-56 * k, 18, -16], faR: [-94 * k, 0, 0],
     thL: [-116 * k, 0, 7], knL: [126 * k, 0, 0], ftL: [24, 0, 0], thR: [-106 * k, 0, -7], knR: [120 * k, 0, 0], ftR: [24, 0, 0],
   });
 }
 
-export function poseSwim(p: Pose, t: number, move: number) {
-  const s = Math.sin(t * lerp(2.4, 7, move));
-  const c = Math.cos(t * lerp(2.4, 7, move));
-  const tilt = lerp(12, 62, move);
-  p.reset().spec({
-    hip: [0, -0.25 + s * 0.02, 0], hips: [tilt, 0, 0], spine: [-6, 0, 0], chest: [-8, 14 * s * move, 0], neck: [-tilt * 0.3, 0, 0], head: [-tilt * 0.45, 0, 0],
-    uaL: [lerp(-40, -95, move) + 62 * s * move, 0, 40 + 18 * c], faL: [-34, 0, 0],
-    uaR: [lerp(-40, -95, move) - 62 * s * move, 0, -40 - 18 * c], faR: [-34, 0, 0],
-    thL: [-10 + 26 * s, 0, 8], knL: [24 + 14 * c, 0, 0], ftL: [34, 0, 0],
-    thR: [-10 - 26 * s, 0, -8], knR: [24 - 14 * c, 0, 0], ftR: [34, 0, 0],
-  });
+/** Фаза гребка накапливается в аниматоре, а не умножается на текущую скорость. */
+export function poseSwim(p: Pose, phase: number, move: number) {
+  const s = Math.sin(phase), c = Math.cos(phase), kick = Math.sin(phase * 2 + 0.6);
+  const tilt = lerp(11, 68, move), roll = 24 * move * s;
+  p.reset().hip.set(0, -0.25 + 0.026 * c, 0);
+  p.set('hips', tilt, roll * 0.35).set('spine', -7, roll * 0.45).set('chest', -9, roll * 0.2);
+  p.set('neck', -tilt * 0.3, -roll * 0.4).set('head', -tilt * 0.42, -roll * 0.4 + 16 * Math.max(0, s) * move);
+  p.set('uaL', -38 - move * (29 + 98 * s), -18, 47 - 17 * move + 22 * c).set('faL', -42 - 34 * c).set('hdL', 13 * s);
+  p.set('uaR', -38 - move * (29 - 98 * s), 18, -47 + 17 * move + 22 * c).set('faR', -42 + 34 * c).set('hdR', -13 * s);
+  p.set('thL', -9 + 21 * kick, 0, 9).set('knL', 23 + 15 * c).set('ftL', 35);
+  p.set('thR', -9 - 21 * kick, 0, -9).set('knR', 23 - 15 * c).set('ftR', 35);
 }
 
 /** Гражданские: испуг, помахать рукой, телефон. */
@@ -180,30 +184,37 @@ const _pole = new Vector3();
 export function applyCrawl(rig: Rig, p: Pose, ph: number, move: number, turn: number) {
   const s = Math.sin(ph);
   p.reset();
-  p.hip.set(0.03 * s * move, -0.585 + 0.012 * Math.cos(ph * 2) * move, -0.08);
+  p.hip.set(0.048 * s * move, -0.615 + 0.021 * Math.cos(ph * 2) * move, -0.065);
   p.set('hips', 73, 0, 9 * s * move + turn * 10);
   p.set('spine', 6, 0, -8 * s * move);
-  p.set('chest', 0, 0, -6 * s * move);
+  p.set('chest', 3, 10 * turn, -11 * s * move);
+  p.set('clL', 0, 7 * s * move).set('clR', 0, 7 * s * move);
   p.set('neck', -20, 0, 0).set('head', -44, turn * 20, 4 * s * move);
-  p.set('ftL', 10).set('ftR', 10);
+  // Абсолютные ориентации опор: ладони к стене, носки разведены.
+  p.set('ftL', 3, 32).set('ftR', 3, -32);
+  p.set('hdL', -74, -90).set('hdR', -74, 90);
   rig.apply(p);
   const limb = (upper: number, side: 1 | -1, phase: number, hand: boolean) => {
-    const lift = Math.max(0, Math.sin(phase)) * 0.1 * move;
-    const step = -Math.cos(phase) * (hand ? 0.15 : 0.14) * move;
+    const x = (phase / TAU) % 1;
+    const reach = smoothstep(0, 0.43, x);
+    const lift = Math.sin(Math.PI * reach) * (hand ? 0.105 : 0.075) * move;
+    const step = (x < 0.43 ? 2 * reach - 1 : 1 - 2 * (x - 0.43) / 0.57) * (hand ? 0.235 : 0.21) * move;
     if (hand) {
-      _t.set(side * 0.33, 0.035 + lift, 0.6 + step);
+      _t.set(side * 0.31 + turn * 0.08, 0.055 + lift, 0.57 + step);
       _pole.set(side * 0.9, 0.8, -0.25);
       rig.ik(upper, _t, _pole, -1);
     } else {
-      _t.set(side * 0.3, 0.07 + lift, -0.3 + step);
+      _t.set(side * 0.32 - turn * 0.045, 0.09 + lift, -0.32 + step);
       _pole.set(side * 1, 0.55, 0.5);
       rig.ik(upper, _t, _pole, 1);
     }
+    rig.q[upper + 2].copy(rig.wq[upper + 1]).invert().multiply(p.q[upper + 2]);
   };
   limb(BI.uaL, 1, ph, true);
   limb(BI.thR, -1, ph + 0.35, false);
   limb(BI.uaR, -1, ph + Math.PI, true);
   limb(BI.thL, 1, ph + Math.PI + 0.35, false);
+  rig.fk();
 }
 
 // ─────────────────────────────── Ключевые клипы ───────────────────────────────

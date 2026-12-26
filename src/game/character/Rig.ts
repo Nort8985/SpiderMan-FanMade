@@ -72,6 +72,9 @@ export class Pose {
     return this;
   }
   mix(a: Pose, b: Pose, t: number): this {
+    // slerpQuaternions сначала копирует a, поэтому при записи в b меняем порядок.
+    if (a === b) return this.copy(a);
+    if (this === b) return this.mix(b, a, 1 - t);
     for (let i = 0; i < BONE_COUNT; i++) this.q[i].slerpQuaternions(a.q[i], b.q[i], t);
     this.hip.lerpVectors(a.hip, b.hip, t);
     return this;

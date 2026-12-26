@@ -87,6 +87,7 @@ export class Progress {
       ? {
           ...base,
           ...p,
+          suit: SUITS.find((s) => s.id === p.suit)?.id ?? base.suit,
           stats: { ...base.stats, ...p.stats },
           upgrades: { ...p.upgrades },
           best: { ...p.best },
