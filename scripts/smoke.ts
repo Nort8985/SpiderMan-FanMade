@@ -28,7 +28,7 @@ import { names, preset } from '../src/dev/editor/presets';
 import { angles, exportMotion, MotionSample, parseMotion } from '../src/game/character/MotionClip';
 import { MOTIONS } from '../src/game/character/motions';
 import { BI, Pose, Rig } from '../src/game/character/Rig';
-import { applyCrawl, CLIPS, type ClipName, poseSwing } from '../src/game/character/Poses';
+import { applyCrawl, CLIPS, type ClipName, posePerch, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
 
 let failed = 0;
@@ -758,6 +758,39 @@ test('игра берёт лазание из клипа, поза общая д
   // Поза пишется в общий скелет героя, а обе модели-костюма садятся на его кости.
   assert.ok(readFileSync('src/game/character/ImportedSuit.ts', 'utf8').includes('rig.bones'));
   assert.equal(SUITS.length, 2);
+});
+
+group('Заставка (src/game/core/Game.ts)');
+
+test('в главном меню герой сидит на краю крыши, а капсула остаётся на крыше', () => {
+  const game = readFileSync('src/game/core/Game.ts', 'utf8');
+  const anim = readFileSync('src/game/character/HeroAnimator.ts', 'utf8');
+  const player = readFileSync('src/game/player/Player.ts', 'utf8');
+  assert.ok(game.includes('placeSeated('), 'в заставке нет посадки на край парапета');
+  assert.ok(/placeSeated[\s\S]{0,700}p\.perched = true/.test(game), 'посадка не включает позу «на краю»');
+  // Гребень парапета шириной 36 см капсулу не удержит: на край уезжает только модель.
+  assert.ok(/p\.seat\.set\(/.test(game), 'нет смещения модели на гребень');
+  assert.ok(anim.includes('.add(p.seat)'), 'аниматор не учитывает смещение модели');
+  // Иначе после заставки герой поедет на парапет из любого места площадки.
+  assert.ok(/teleport\([\s\S]{0,500}this\.seat\.set\(0, 0, 0\)/.test(player), 'teleport не сбрасывает смещение');
+});
+
+test('таз позы «на краю» садится ровно на гребень парапета, ступни свешены вниз', () => {
+  const game = readFileSync('src/game/core/Game.ts', 'utf8');
+  const perch = new Pose(), rig = new Rig();
+  posePerch(perch, 0);
+  rig.apply(perch);
+  const hips = rig.wp[BI.hips];
+  const seat = /p\.seat\.set\([^,]+,\s*([\d.]+),/.exec(game);
+  assert.ok(seat, 'не нашёл высоту посадки в Game.ts');
+  // Парапет в CityPlan: высота 0.55 от плоскости крыши. Таз ставим чуть выше гребня,
+  // иначе тазовая геометрия утопает в бетоне; зазор больше 6 см выглядел бы парящим.
+  const top = Number(seat[1]) + hips.y, lift = top - 0.55;
+  assert.ok(lift > 0 && lift < 0.06, `таз на ${top.toFixed(3)} вместо гребня 0.55 (+${lift.toFixed(3)})`);
+  for (const foot of [BI.ftL, BI.ftR]) {
+    assert.ok(rig.wp[foot].y < hips.y, 'ступни не ниже таза');
+    assert.ok(rig.wp[foot].z > 0, 'ступни не вынесены вперёд, к обрыву');
+  }
 });
 
 group('Карта города (src/ui/cityMap.ts)');
