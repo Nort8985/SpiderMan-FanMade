@@ -198,7 +198,7 @@ export class HeroAnimator {
     // Корень модели: положение, ориентация и сальто.
     const rollDrop = 0.29 + 0.18 * Math.sin(Math.PI * p.spin.t);
     this.drop = damp(this.drop, s === 'roll' ? rollDrop : 0, 24, dt);
-    model.root.position.copy(p.pos).add(p.offset);
+    model.root.position.copy(p.pos).add(p.offset).add(p.seat);
     model.root.quaternion.copy(p.quat);
     model.pivot.position.set(0, -this.drop, 0);
     // Если комбо прервали, заканчиваем тот же поворот, а не переходим на другую кривую.
