@@ -920,6 +920,32 @@ test('офлайн-кэш на месте: service worker и его копиро
   assert.ok(readFileSync('src/main.tsx', 'utf8').includes('serviceWorker'), 'вход игры не регистрирует service worker');
 });
 
+test('иконка игры — постер: PNG в странице и адаптивная иконка APK', () => {
+  const html = readFileSync('index.html', 'utf8');
+  // Иконка вшита в страницу, а не лежит рядом: иначе сломается «игра — один файл».
+  const icon = /rel="icon" type="image\/png" sizes="128x128" href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(html);
+  assert.ok(icon, 'в index.html нет PNG-favicon');
+  assert.ok(!/rel="(?:icon|apple-touch-icon)"[^>]*href="(?!data:)/.test(html), 'иконка должна быть встроенной');
+  const png = Buffer.from(icon[1], 'base64');
+  assert.equal(png.toString('ascii', 1, 4), 'PNG');
+  assert.equal(png.readUInt32BE(16), 128);
+  assert.equal(png.readUInt32BE(20), 128);
+  const touch = /rel="apple-touch-icon" sizes="180x180" href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(html);
+  assert.ok(touch, 'в index.html нет apple-touch-icon');
+  const touchPng = Buffer.from(touch[1], 'base64');
+  assert.equal(touchPng.toString('ascii', 1, 4), 'PNG');
+  assert.equal(touchPng.readUInt32BE(16), 180);
+  // APK: адаптивная иконка из того же кадра, свои размеры на каждую плотность.
+  const res = 'android/app/src/main/res';
+  assert.ok(readFileSync(`${res}/mipmap-anydpi-v26/ic_launcher.xml`, 'utf8').includes('@mipmap/ic_launcher_foreground'));
+  const densities: Record<string, number> = { mdpi: 108, hdpi: 162, xhdpi: 216, xxhdpi: 324, xxxhdpi: 432 };
+  for (const [dpi, size] of Object.entries(densities)) {
+    const file = readFileSync(`${res}/mipmap-${dpi}/ic_launcher_foreground.png`);
+    assert.equal(file.toString('ascii', 1, 4), 'PNG', `иконка ${dpi}`);
+    assert.equal(file.readUInt32BE(16), size, `ширина иконки ${dpi}`);
+  }
+});
+
 test('в src нет забытых console.log и отладочных файлов вне src/dev', () => {
   const walk = (dir: string): string[] => {
     const out: string[] = [];

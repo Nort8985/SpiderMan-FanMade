@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Иконка APK — постер игры (тот же кадр, что favicon и apple-touch-icon).
+  Адаптивная иконка: canvas 108dp, видимая область — центральные 72dp, поэтому
+  постер занимает 80dp, а не все 108dp: маска круга/сквиркла обрезает только углы
+  и «SPIDER-MAN» остаётся в кадре. Плотности: 108/162/216/324/432 px.
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ink" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>
