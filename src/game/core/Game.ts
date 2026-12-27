@@ -5,7 +5,6 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { CameraRig } from '../camera/CameraRig';
 import { HeroAnimator } from '../character/HeroAnimator';
 import { HeroModel, SUITS } from '../character/HeroModel';
-import { BI } from '../character/Rig';
 import { Combat } from '../combat/Combat';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { Beacons } from '../missions/Beacons';
@@ -365,8 +364,8 @@ export class Game {
     this.input.releaseAll();
     this.input.releaseLock();
     const r = this.missions.places;
-    // Заставка: герой сидит на самом краю парапета и смотрит на улицу.
-    this.placeSeated(r.ledge, r.spawn.y, r.yaw);
+    // Стоит у парапета, а не сидит на самом краю: костюм и город читаются сразу.
+    this.placeStanding(r.ledge.x - Math.sin(r.yaw) * 1.7, r.ledge.y, r.ledge.z - Math.cos(r.yaw) * 1.7, r.yaw);
     this.world.sky.hour = 18.55;
     this.world.sky.setWeather('clear', true);
     this.world.sky.autoWeather = false;
@@ -406,26 +405,6 @@ export class Game {
     this.resume();
     toast({ title: 'На месте', text: 'Герой перелетел по карте', kind: 'info' });
     return true;
-  }
-
-  /**
-   * Сажает героя на парапет крыши для заставки.
-   *
-   * Капсула физики остаётся на крыше в 1.7 м от края: гребень парапета шириной 36 см
-   * капсулу не удержит. Поэтому на край смещается только модель (`player.seat`), а поза
-   * берётся из `posePerch` — та же, что у героя на карнизе после подтягивания.
-   *
-   * `ledge` — середина гребня (крыша + 0.55), `roof` — плоскость крыши: герой стоит
-   * на ней, пока физика не усадит его на поверхность.
-   */
-  private placeSeated(ledge: Vector3, roof: number, yaw: number) {
-    const p = this.player, fx = Math.sin(yaw), fz = Math.cos(yaw), inset = 1.7;
-    this.placeStanding(ledge.x - fx * inset, roof, ledge.z - fz * inset, yaw);
-    p.perched = true;
-    // Гребень выше плоскости модели на 0.55, таз в позе сидения поднят на 0.40 —
-    // подъём 0.19 сажает его ровно на гребень. На 0.18 м вперёд — ступни и голени
-    // уходят за внешнюю плоскость парапета, а таз остаётся на гребне.
-    p.seat.set(fx * (inset + 0.18), 0.19, fz * (inset + 0.18));
   }
 
   private placeStanding(x: number, y: number, z: number, yaw: number) {
@@ -660,19 +639,14 @@ export class Game {
 
   private menuCamera(dt: number) {
     this.menuT += dt;
-    const c = this.cam.camera, wide = c.aspect > 1.1;
-    // Видимое место героя: модель может быть смещена от капсулы — в заставке он сидит
-    // на парапете, пока тело физики стоит на крыше.
-    const at = _v.copy(this.player.pos).add(this.player.seat);
-    // Кадр держим вокруг головы: сидя герой ниже, и камера опускается вместе с ним.
-    const headY = this.hero.rig.bones[BI.head].getWorldPosition(_w).y;
+    const p = this.player.pos, c = this.cam.camera, wide = c.aspect > 1.1;
     // Три четверти сзади: видны визор, грудь и улица впереди.
     const a = this.missions.places.yaw + Math.PI * 0.62 + Math.sin(this.menuT * 0.08) * 0.22;
     const d = wide ? 5.1 : 6.2;
-    c.position.set(at.x + Math.sin(a) * d, headY + 0.93 + Math.sin(this.menuT * 0.13) * 0.18, at.z + Math.cos(a) * d);
+    c.position.set(p.x + Math.sin(a) * d, p.y + 1.55 + Math.sin(this.menuT * 0.13) * 0.18, p.z + Math.cos(a) * d);
     // Смещение взгляда влево от героя — сам он остаётся в правой части кадра, меню слева.
-    _w.set(-Math.cos(a), 0, Math.sin(a)).multiplyScalar(wide ? 1.45 : 0.25);
-    _w.set(at.x, headY + (wide ? 0.23 : -0.42), at.z).add(_w);
+    _v.set(-Math.cos(a), 0, Math.sin(a)).multiplyScalar(wide ? 1.45 : 0.25);
+    _w.set(p.x, p.y + (wide ? 0.85 : 0.2), p.z).add(_v);
     c.lookAt(_w);
     const fov = wide ? 50 : 62;
     if (c.fov !== fov) {

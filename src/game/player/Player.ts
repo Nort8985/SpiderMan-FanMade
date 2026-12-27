@@ -59,11 +59,6 @@ export class Player {
   orientRate = 14;
   readonly quat = new Quaternion();
   readonly offset = new Vector3();
-  /**
-   * Смещение модели относительно капсулы. В заставке герой сидит на парапете, а тело
-   * физики стоит на крыше: на гребень шириной 36 см капсулу не поставить.
-   */
-  readonly seat = new Vector3();
   foot = STAND;
   private tQuat = new Quaternion();
 
@@ -165,7 +160,6 @@ export class Player {
     this.pos.set(x, y, z);
     this.vel.set(0, 0, 0);
     this.offset.set(0, 0, 0);
-    this.seat.set(0, 0, 0);
     this.boostT = 0;
     this.yaw = yaw;
     this.wantWeb = null;
