@@ -37,12 +37,12 @@ export const ACTION_LABELS: Record<Action, string> = {
   jump: 'Прыжок / двойной прыжок',
   sprint: 'Ускорение, бег по стенам, пике',
   attack: 'Атака / контратака',
-  web: 'Нить: раскачивание (удерживать)',
+  web: 'Паутина: раскачивание (удерживать)',
   webAlt: 'Рывок к точке / подтянуться / притянуть врага',
-  webLeft: 'Нить левой рукой',
-  webRight: 'Нить правой рукой',
+  webLeft: 'Паутина левой рукой',
+  webRight: 'Паутина правой рукой',
   interact: 'Взаимодействие',
-  special: 'Выстрел нитью / удержание — вихрь',
+  special: 'Выстрел паутиной / удержание — вихрь',
   dodge: 'Уклонение, перекат, спрыгнуть со стены',
   map: 'Карта города',
   upgrades: 'Улучшения',
@@ -72,7 +72,8 @@ export const DEFAULT_KEYS: Record<Action, string> = {
 export interface Settings {
   graphics: {
     quality: 'auto' | QualityName;
-    dynamicResolution: boolean;
+    /** Ширина кадра в физических пикселях; 0 — размер окна без ограничения. */
+    resolutionWidth: number;
     bloom: boolean;
     speedFx: boolean;
     cameraShake: boolean;
@@ -100,7 +101,7 @@ export interface Settings {
 
 export function defaultSettings(touch: boolean): Settings {
   return {
-    graphics: { quality: 'auto', dynamicResolution: true, bloom: true, speedFx: true, cameraShake: true, showFps: false },
+    graphics: { quality: 'auto', resolutionWidth: 0, bloom: true, speedFx: true, cameraShake: true, showFps: false },
     controls: {
       mouseSensitivity: 1,
       touchSensitivity: 1,
@@ -131,6 +132,8 @@ function sanitize(s: Settings): Settings {
   const num = (v: number, lo: number, hi: number, fallback: number) =>
     Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
   const g = s.graphics;
+  g.resolutionWidth = Number.isFinite(g.resolutionWidth) ? Math.round(Math.min(7680, Math.max(0, g.resolutionWidth))) : 0;
+  g.resolutionWidth = Number.isFinite(g.resolutionWidth) ? Math.round(Math.min(7680, Math.max(0, g.resolutionWidth))) : 0;
   if (!['auto', ...QUALITIES].includes(g.quality)) g.quality = 'auto';
   const c = s.controls;
   c.mouseSensitivity = num(c.mouseSensitivity, 0.2, 3, 1);

@@ -6,11 +6,14 @@ import type { Preset } from './Quality';
 
 const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
-/** Вывод кадра: HDR-буфер, свечение, эффект скорости, цветокоррекция и динамическое разрешение. */
+/** Вывод кадра: HDR-буфер, свечение, эффект скорости, цветокоррекция и выбор разрешения. */
 export class Pipeline {
   readonly renderer: WebGLRenderer;
-  /** Множитель разрешения, которым управляет динамическая настройка. */
-  scale = 1;
+  /** Ширина внутреннего буфера в физических пикселях; 0 — по размеру окна. */
+  width = 0;
+  /** Наибольшая ширина кадра, которую принимает эта видеокарта при текущих пропорциях окна. */
+  capWidth = 7680;
+  private ratio = 1;
   /** Эффекты кадра, 0..1. */
   readonly fx = { speed: 0, hurt: 0, focus: 0, fade: 0, flash: 0 };
   speedFx = true;
@@ -108,6 +111,7 @@ export class Pipeline {
 
   setQuality(q: Preset) {
     this.q = q;
+    this.width = 0;
     this.renderer.shadowMap.enabled = q.shadow > 0;
     this.hdr?.dispose();
     this.hdr = null;
@@ -115,13 +119,20 @@ export class Pipeline {
   }
 
   get pixelRatio() {
-    return Math.min(window.devicePixelRatio || 1, this.q.dpr) * this.scale;
+    return this.ratio;
   }
 
   resize(w: number, h: number) {
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
-    this.renderer.setPixelRatio(this.pixelRatio);
+    // Предел текстуры конкретной видеокарты. Выбранная ширина ограничивается им,
+    // а высота всегда следует пропорциям окна — без растяжения изображения.
+    const cap = Math.min(7680, this.renderer.capabilities.maxTextureSize);
+    this.capWidth = Math.max(2, Math.min(cap, Math.floor((cap * this.w) / this.h)) & ~1);
+    const wanted = this.width || Math.round(this.w * (window.devicePixelRatio || 1));
+    const pixels = Math.max(2, Math.min(wanted, this.capWidth) & ~1);
+    this.ratio = pixels / this.w;
+    this.renderer.setPixelRatio(this.ratio);
     this.renderer.setSize(this.w, this.h, false);
     const s = this.renderer.getDrawingBufferSize(new Vector2());
     if (!this.q.post) {

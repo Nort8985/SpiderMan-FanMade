@@ -246,7 +246,7 @@ export class Combat {
     const p = this.p, e = this.aim;
     if (p.carrying || !e || !e.active || e.out) return false;
     if (!this.web.spend(1)) {
-      this.events.emit('webFail', { reason: 'Шёлк восстанавливается' });
+      this.events.emit('webFail', { reason: 'Паутина восстанавливается' });
       return true;
     }
     p.flags.add('yank');
@@ -292,12 +292,12 @@ export class Combat {
     e.exposed = Math.max(e.exposed, 1.1);
   }
 
-  /** Выстрел шёлком: опутывает врагов и тормозит машину погони. */
+  /** Выстрел паутиной: опутывает врагов и тормозит машину погони. */
   private shot() {
     const p = this.p;
     if (p.carrying) return;
     if (!this.web.spend(1)) {
-      this.events.emit('webFail', { reason: 'Шёлк восстанавливается' });
+      this.events.emit('webFail', { reason: 'Паутина восстанавливается' });
       return;
     }
     p.flags.add('webShot');
@@ -373,7 +373,7 @@ export class Combat {
     const p = this.p;
     if (p.carrying || (p.state.name !== 'ground' && p.state.name !== 'air')) return;
     if (!this.web.spend(3)) {
-      this.events.emit('webFail', { reason: 'Для вихря нужно три катушки шёлка' });
+      this.events.emit('webFail', { reason: 'Для вихря нужно три заряда паутины' });
       return;
     }
     p.flags.add('whirl');

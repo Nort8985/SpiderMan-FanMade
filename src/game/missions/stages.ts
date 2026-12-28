@@ -595,7 +595,7 @@ export class BossStage extends Stage {
     const b = this.foe!, c = this.c;
     if (b.out) return 'done';
     const k = b.hp / (b.spec.hp * c.enemies.hpScale);
-    this.detail = b.exposed > 0 ? 'Он открыт — бейте!' : b.state === 'webbed' ? 'Он в нитях — не теряйте времени' : 'Заставьте его промахнуться, затем атакуйте';
+    this.detail = b.exposed > 0 ? 'Он открыт — бейте!' : b.state === 'webbed' ? 'Он в паутине — не теряйте времени' : 'Заставьте его промахнуться, затем атакуйте';
     if ((this.stage === 0 && k < 0.66) || (this.stage === 1 && k < 0.33)) {
       const list: EnemyType[] = this.stage === 0 ? ['thug', 'agile'] : ['bat', 'agile', 'gunner'];
       this.stage++;
@@ -605,7 +605,7 @@ export class BossStage extends Stage {
         e.alert();
         this.adds.push(e);
       }
-      c.events.emit('dialogue', { who: 'Жернов', text: this.stage === 1 ? 'Ко мне, жучки! Прогрызите ему крылья!' : 'Этот город всё равно перемелется в труху!', time: 4 });
+      c.events.emit('dialogue', { who: 'Жернов', text: this.stage === 1 ? 'Ко мне, жучки! Порвите его паутину!' : 'Этот город всё равно перемелется в труху!', time: 4 });
     }
     return 'run';
   }

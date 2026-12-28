@@ -34,11 +34,11 @@ export function TouchControls({ game }: { game: Game }) {
       <div ref={root} className="touch" style={{ ['--bs' as string]: game.settings.controls.buttonScale }}>
         <div data-stick className="stick"><i data-knob /></div>
         <Btn act="sprint" label="Бег" className="t-sprint" />
-        <Btn act="web" label="Нить" className="t-web" />
+        <Btn act="web" label="Паутина" className="t-web" />
         <Btn act="jump" label="Прыжок" className="t-jump" />
         <Btn act="attack" label="Удар" className="t-attack" />
         <Btn act="webAlt" label="Рывок" className="t-zip" />
-        <Btn act="special" label="Шёлк" className="t-silk" />
+        <Btn act="special" label="Выстрел" className="t-silk" />
         <Btn act="dodge" label="Уклон" className="t-dodge" />
         <div data-act="interact" className="t-act" data-show={prompt ? '1' : ''}>{prompt ?? 'Действие'}</div>
       </div>

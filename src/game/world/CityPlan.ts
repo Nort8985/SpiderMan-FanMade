@@ -33,7 +33,7 @@ export type PropType =
 export interface Prop { t: PropType; x: number; y: number; z: number; ry: number; s: number; c?: string; v?: number }
 export interface Sign { x: number; y: number; z: number; ry: number; w: number; h: number; id: number; vertical: boolean }
 export interface Perch { x: number; y: number; z: number; nx: number; nz: number }
-export interface Roof { x: number; z: number; w: number; d: number; y: number; district: District; b: number; /** Над крышей ничего не построено. */ open: boolean }
+export interface Roof { parapetHeight?: number; x: number; z: number; w: number; d: number; y: number; district: District; b: number; /** Над крышей ничего не построено. */ open: boolean }
 export interface Patch { x: number; y: number; z: number; w: number; h: number; d: number; kind: 'pave' | 'grass' | 'plaza' | 'path' | 'dirt' }
 export interface Bridge { z: number; hw: number; x0: number; x1: number; rise: number; kind: 'suspension' | 'arch' | 'beam' }
 
@@ -98,7 +98,7 @@ class Gen {
     this.box(x - w / 2 + t / 2, y, z, t, hp, d - 2 * t, color);
     this.box(x + w / 2 - t / 2, y, z, t, hp, d - 2 * t, color);
     this.edge(x, z, w, d, y + hp);
-    this.roofs.push({ x, z, w, d, y, district, b: this.b, open: true });
+    this.roofs.push({ x, z, w, d, y, parapetHeight: hp, district, b: this.b, open: true });
   }
 
   /** Точки рывка по углам и рёбрам. */

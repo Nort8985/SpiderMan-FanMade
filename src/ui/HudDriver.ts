@@ -116,7 +116,7 @@ export class HudDriver {
     this.put('speed', 'text', String(Math.round(p.speed * 3.6)));
     this.put('speedbar', 'transform', `scaleX(${clamp(p.speed / 60, 0, 1).toFixed(3)})`);
     this.put('clock', 'text', g.world.sky.timeLabel());
-    this.put('fps', 'text', g.settings.graphics.showFps ? `${Math.round(g.fps)} к/с  ${Math.round(g.pipe.scale * 100)}%  ${g.preset.name}` : '');
+    this.put('fps', 'text', g.settings.graphics.showFps ? `${Math.round(g.fps)} к/с  ${g.pipe.renderer.domElement.width}×${g.pipe.renderer.domElement.height}  ${g.preset.name}` : '');
     const tr = g.missions.tracker();
     this.put('detail', 'text', tr?.detail ?? '');
     if (tr && tr.time !== null) {

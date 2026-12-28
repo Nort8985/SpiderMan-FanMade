@@ -378,7 +378,7 @@ export function tryZip(p: Player): boolean {
     return false;
   }
   if (!p.web.spend(1)) {
-    p.events.emit('webFail', { reason: 'Шёлк восстанавливается' });
+    p.events.emit('webFail', { reason: 'Паутина восстанавливается' });
     return false;
   }
   p.change('zip', { kind: 'dash', dir: dir.clone(), left: l, right: r } satisfies ZipArgs);

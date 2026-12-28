@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SUITS } from '../game/character/HeroModel';
 import type { Game } from '../game/core/Game';
+import { customResolution, resolutionOptions, resolutionValue } from '../game/render/Resolution';
 import { ACTION_LABELS, ACTIONS, type Action, DEFAULT_KEYS, DIFFICULTY, type Difficulty, keyLabel, type QualityName } from '../game/core/Settings';
 import { UPGRADES, xpFor } from '../game/missions/Progress';
 import { goFullscreen, toggleFullscreen } from '../game/mobile/MobileControls';
@@ -106,7 +107,7 @@ export function PauseMenu({ game }: { game: Game }) {
     ['Лучшая скорость', `${Math.round(s.topSpeed * 3.6)} км/ч`],
     ['Повержено и обездвижено', `${s.ko} и ${s.webbed}`],
     ['Спасено людей', String(s.rescued)],
-    ['Коконы', `${game.finds.taken.size} из ${game.finds.spots.length}`],
+    ['Паучьи тайники', `${game.finds.taken.size} из ${game.finds.spots.length}`],
   ];
   // Активное задание переживает перезапуск: показываем, где игрок остановился.
   if (p.mission) facts.unshift(['Задание', `${p.mission.title}: этап ${p.mission.stage + 1}`]);
@@ -131,6 +132,44 @@ export function PauseMenu({ game }: { game: Game }) {
         ))}
       </dl>
     </div>
+  );
+}
+
+function ResolutionSetting({ game }: { game: Game }) {
+  useUi((s) => s.rev);
+  const g = game.settings.graphics;
+  const buf = game.pipe.renderer.domElement;
+  const maxWidth = game.maxResolution;
+  const width = Math.min(g.resolutionWidth, maxWidth);
+  const change = (choice: string) => {
+    g.resolutionWidth = choice === 'native' ? 0 : choice === 'custom' ? customResolution(g.resolutionWidth, maxWidth) : Number(choice);
+    game.applySettings();
+  };
+  const active = resolutionValue(g.resolutionWidth, maxWidth);
+  const actual = buf.width && buf.height ? `Сейчас: ${buf.width} × ${buf.height} px` : 'Размер кадра — по окну';
+  return (
+    <>
+      <div className="row">
+        <span className="row-label">Разрешение<em>Только чёткость картинки, не качество графики</em></span>
+        <span className="flex flex-1 flex-wrap justify-end gap-x-1 gap-y-1">
+          {resolutionOptions(maxWidth).map(([id, name]) => (
+            <button type="button" key={id} onClick={() => change(id)} aria-pressed={active === id} className={cn('chip', active === id && 'chip-on')}>{name}</button>
+          ))}
+        </span>
+      </div>
+      {active === 'custom' && (
+        <label className="row resolution-custom">
+          <span className="row-label">Ширина кадра, px<em>От 320 до {maxWidth}; высота — по пропорциям окна</em></span>
+          <input
+            type="number" inputMode="numeric" min={320} max={maxWidth} step={2}
+            value={width || customResolution(0, maxWidth)}
+            key={`${maxWidth}-${width === 0 ? 'none' : 'set'}`}
+            onChange={(e) => { const n = e.target.valueAsNumber; if (Number.isFinite(n)) { g.resolutionWidth = Math.round(Math.min(maxWidth, Math.max(320, n)) / 2) * 2; game.applySettings(); } }}
+          />
+        </label>
+      )}
+      <p className="resolution-note">{actual}. Выбранный размер не меняется при просадке FPS.</p>
+    </>
   );
 }
 
@@ -206,7 +245,7 @@ export function SettingsScreen({ game }: { game: Game }) {
       {tab === 'graphics' && (
         <div className="rows">
           <Choice label="Качество" value={s.graphics.quality} options={[['auto', `Авто (${Q[game.autoName]})`], ['low', 'Низкое'], ['medium', 'Среднее'], ['high', 'Высокое'], ['ultra', 'Предельное']]} onChange={(v) => upd(() => (s.graphics.quality = v))} />
-          <Toggle label="Динамическое разрешение" note="Снижает чёткость, когда не хватает кадров" value={s.graphics.dynamicResolution} onChange={(v) => upd(() => (s.graphics.dynamicResolution = v))} />
+          <ResolutionSetting game={game} />
           <Toggle label="Свечение" value={s.graphics.bloom} onChange={(v) => upd(() => (s.graphics.bloom = v))} />
           <Toggle label="Эффекты скорости" note="Размытие краёв, струи ветра, угол обзора" value={s.graphics.speedFx} onChange={(v) => upd(() => (s.graphics.speedFx = v))} />
           <Toggle label="Тряска камеры" value={s.graphics.cameraShake} onChange={(v) => upd(() => (s.graphics.cameraShake = v))} />
@@ -215,7 +254,7 @@ export function SettingsScreen({ game }: { game: Game }) {
             <p className="pt-3 text-[15px] leading-snug opacity-70">
               На телефоне пресеты применяются в облегчённом виде: меньше людей, машин, дождя и частиц,
               без сглаживания MSAA и интерьеров за стеклом, плотность пикселей до 1.25.
-              Если кадры проседают, игра сама снижает разрешение, а затем и пресет.
+              Разрешение кадра задаётся отдельно и само не снижается.
             </p>
           )}
         </div>
@@ -230,7 +269,7 @@ export function SettingsScreen({ game }: { game: Game }) {
           <Toggle label="Инвертировать вертикаль" value={s.controls.invertY} onChange={(v) => upd(() => (s.controls.invertY = v))} />
           <Toggle label="Камера сама следует за полётом" value={s.controls.autoCamera} onChange={(v) => upd(() => (s.controls.autoCamera = v))} />
           <Slider label="Помощь в полёте" value={s.controls.swingAssist} min={0} max={1} step={0.05} format={pct} onChange={(v) => upd(() => (s.controls.swingAssist = v))} />
-          <Toggle label="Автоматическая цепочка нитей" note="Удерживайте кнопку нити: герой сам отпускает и цепляется снова" value={s.controls.autoChain} onChange={(v) => upd(() => (s.controls.autoChain = v))} />
+          <Toggle label="Автоперехват паутины" note="Удерживайте кнопку паутины: герой сам отпускает и цепляется снова" value={s.controls.autoChain} onChange={(v) => upd(() => (s.controls.autoChain = v))} />
           {s.controls.gamepad && <Slider label="Чувствительность стика" value={s.controls.gamepadSensitivity} min={0.3} max={2.5} step={0.05} onChange={(v) => upd(() => (s.controls.gamepadSensitivity = v))} />}
           <Toggle
             label="Геймпад"
@@ -346,15 +385,15 @@ export function HelpScreen({ game }: { game: Game }) {
       [b('jump', 'Прыжок'), 'Прыжок, повторно — двойной. С места с ускорением — высокий'],
       [b('dodge', 'Уклон'), 'Перекат, уклонение, спрыгнуть со стены'],
     ]],
-    ['Нить', [
-      [b('web', 'Нить'), 'Удерживать в воздухе — раскачиваться. Отпускать на взлёте'],
-      ...(touch ? [] : ([[<>{k('webLeft')}{k('webRight')}</>, 'Нить левой или правой рукой']] as [React.ReactNode, string][])),
+    ['Паутина', [
+      [b('web', 'Паутина'), 'Удерживать в воздухе — раскачиваться. Отпускать на взлёте'],
+      ...(touch ? [] : ([[<>{k('webLeft')}{k('webRight')}</>, 'Паутина левой или правой рукой']] as [React.ReactNode, string][])),
       [b('webAlt', 'Рывок'), 'Рывок к отмеченному краю или вперёд между домами. На нити — подтянуться'],
       [<>{b('webAlt', 'Рывок')}{b('jump', 'Прыжок')}</>, 'Прыжок в конце рывка — выстрел вперёд от карниза'],
     ]],
     ['Бой', [
       [b('attack', 'Удар'), 'Серия ударов. На замахе врага — контратака. С высоты — обрушение'],
-      [b('special', 'Шёлк'), 'Выстрел шёлком. Удержание — вихрь вокруг'],
+      [b('special', 'Выстрел'), 'Выстрел паутиной. Удержание — вихрь вокруг'],
       [b('webAlt', 'Рывок'), 'Притянуть врага в прицеле, к тяжёлому — подлететь с ударом'],
       [b('interact', 'Действие'), 'Добивание при полной сосредоточенности, задания, спасение'],
     ]],
@@ -371,8 +410,8 @@ export function HelpScreen({ game }: { game: Game }) {
       </div>
       {game.input.pad.connected && (
         <p className="pb-8 text-sm leading-relaxed text-silk/70">
-          <b className="text-amber">Геймпад:</b> левый стик — движение, правый — камера, RT — нить (удерживать),
-          LT — рывок, A — прыжок, B — уклонение, X — удар, Y — шёлк, LB/RB — нить левой и правой рукой,
+          <b className="text-amber">Геймпад:</b> левый стик — движение, правый — камера, RT — паутина (удерживать),
+          LT — рывок, A — прыжок, B — уклонение, X — удар, Y — выстрел паутиной, LB/RB — паутина левой и правой рукой,
           L3 — бег по стенам, R3 — улучшения, Back — карта, Start — пауза. Чувствительность стика
           настраивается в «Управлении».
         </p>

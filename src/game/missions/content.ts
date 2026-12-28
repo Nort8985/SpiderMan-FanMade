@@ -26,6 +26,7 @@ export class Places {
   readonly spawn: Roof;
   /** Место старта на крыше и карниз для заставки. */
   readonly start = v(0, 0, 0);
+  readonly ledgeNormal = v(0, 0, 0);
   readonly ledge = v(0, 0, 0);
   yaw = 0;
   constructor(plan: CityPlan) {
@@ -55,7 +56,8 @@ export class Places {
         bs = score;
         best = r;
         const inX = dz ? -side : 0, inZ = dx ? -side : 0;
-        this.ledge.set(ex + inX * 0.18, r.y + 0.55, ez + inZ * 0.18);
+        this.ledgeNormal.set(-inX, 0, -inZ);
+        this.ledge.set(ex + inX * 0.18, r.y + (r.parapetHeight ?? 0), ez + inZ * 0.18);
         this.start.set(ex + inX * 2.2 - dx * 6, r.y, ez + inZ * 2.2 - dz * 6);
         this.yaw = Math.atan2(dx - inX * 0.12, dz - inZ * 0.12);
       }
@@ -106,7 +108,7 @@ export function storyMissions(pl: Places): MissionDef[] {
       id: 's1', title: 'Первая нить', tag: 'Сюжет', kind: 'story', xp: 90, start: pl.start.clone(), brief: 'Освойтесь на высоте и доберитесь до башни Меридиан.',
       build: () => [
         new LearnStage([
-          { flag: 'swing', text: (c) => `Спрыгните с крыши и в падении удерживайте ${c.key('web')} — нить сама найдёт опору` },
+          { flag: 'swing', text: (c) => `Спрыгните с крыши и в падении удерживайте ${c.key('web')} — паутина сама найдёт опору` },
           { flag: 'release', text: (c) => `Отпустите ${c.key('web')} на взлёте: инерция понесёт дальше` },
           { flag: 'zip', text: (c) => `Наведитесь на край крыши и нажмите ${c.key('webAlt')} — рывок к точке` },
           { flag: 'wallrun', text: (c) => `Бегите прямо в стену, удерживая ${c.key('sprint')}` },
@@ -124,7 +126,7 @@ export function storyMissions(pl: Places): MissionDef[] {
       id: 's2', title: 'Тихая сигнализация', tag: 'Сюжет', kind: 'story', xp: 130, start: bank, brief: 'Банда Короедов вскрывает банк в деловом квартале.',
       build: (c) => [
         new FightStage({ text: 'Остановите ограбление', center: bank, foes: ['thug', 'thug', 'bat'], say: [[ДИСПЕТЧЕР, 'Сигнализация молчит, но камеры видят троих в масках жуков.']], hint: `${c.key('attack')} — удар. Когда над врагом вспыхнет знак, бейте в этот миг: выйдет контратака` }),
-        new FightStage({ text: 'Подошло подкрепление', center: bank, foes: ['gunner', 'thug', 'thug'], say: [[ГЕРОЙ, 'Метки на масках — ходы короеда. Это не случайная шайка.']], hint: `${c.key('special')} — выстрел шёлком. ${c.key('webAlt')} — притянуть врага` }),
+        new FightStage({ text: 'Подошло подкрепление', center: bank, foes: ['gunner', 'thug', 'thug'], say: [[ГЕРОЙ, 'Метки на масках — ходы короеда. Это не случайная шайка.']], hint: `${c.key('special')} — выстрел паутиной. ${c.key('webAlt')} — притянуть врага` }),
       ],
     },
     {
@@ -159,7 +161,7 @@ export function storyMissions(pl: Places): MissionDef[] {
     },
     {
       id: 's7', title: 'Жернов', tag: 'Финал', kind: 'story', xp: 420, start: v(pcx, CURB + 0.1, pcz + 15), brief: 'Главарь Короедов ждёт у монумента «Первая нить».',
-      build: () => [new BossStage({ text: 'Одолейте Жернова', center: v(pcx, CURB + 0.1, pcz + 13), say: [['Жернов', 'Шёлк красив, пока его не перемололи.'], [ГЕРОЙ, 'Шёлк держит мосты. Проверим на тебе.']] })],
+      build: () => [new BossStage({ text: 'Одолейте Жернова', center: v(pcx, CURB + 0.1, pcz + 13), say: [['Жернов', 'Твоя паутина не выдержит и секунды.'], [ГЕРОЙ, 'Мосты выдерживает. А тебя и подавно.']] })],
     },
   ];
 }

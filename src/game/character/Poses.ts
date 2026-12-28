@@ -126,6 +126,18 @@ export function posePerch(p: Pose, t: number) {
   });
 }
 
+/** Заставка: герой сидит на гребне парапета, свесив ноги к улице. */
+export function poseSeated(p: Pose, t: number) {
+  const b = Math.sin(t * 1.6), shift = Math.sin(t * 0.78);
+  p.reset().spec({
+    hip: [0.012 * shift, -0.54, -0.10], hips: [6, -3, shift * 2], spine: [3 + b, 3, 1], chest: [1 + b, 4 * shift, -1],
+    neck: [-3, 0, 0], head: [-5 - b * 0.5, Math.sin(t * 0.5) * 9, 0],
+    clL: [0, -2, 2], uaL: [12, 0, 18], faL: [-12, 0, 0], hdL: [-82, -80, 0],
+    clR: [0, 2, -2], uaR: [12, 0, -18], faR: [-12, 0, 0], hdR: [-82, 80, 0],
+    thL: [-94, 5, 10], knL: [88, 0, 0], ftL: [12, 0, -4], thR: [-94, -5, -10], knR: [88, 0, 0], ftR: [14, 0, 4],
+  });
+}
+
 export function poseTuck(p: Pose, k = 1) {
   p.reset().spec({
     hips: [4, 0, 0], spine: [26 * k, 0, 0], chest: [20 * k, 0, 0], neck: [10 * k, 0, 0], head: [16 * k, 0, 0],

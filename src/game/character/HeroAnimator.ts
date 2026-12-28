@@ -6,7 +6,7 @@ import type { SwingState } from '../player/states/web';
 import type { CrawlState } from '../player/states/wall';
 import type { HeroModel } from './HeroModel';
 import {
-  CLIPS, poseDive, posePerch, poseSwim, poseSwing, poseTuck, poseZip,
+  CLIPS, poseDive, posePerch, poseSeated, poseSwim, poseSwing, poseTuck, poseZip,
 } from './Poses';
 import { attackRotation, poseFightIdle, poseGlide, poseReady, poseRoll, poseStride, sampleAction } from './HeroMotion';
 import { MotionSample } from './MotionClip';
@@ -72,6 +72,10 @@ export class HeroAnimator {
     const hs = Math.hypot(p.vel.x, p.vel.z);
     switch (s) {
       case 'ground': {
+        if (p.seated) {
+          poseSeated(out, time);
+          break;
+        }
         if (p.perched) {
           posePerch(out, time);
           break;
@@ -170,7 +174,7 @@ export class HeroAnimator {
     this.turn = damp(this.turn, clamp(yawRate / 5, -1, 1) * smoothstep(0.5, 6, p.speed), 9, dt);
     this.guardWeight = damp(this.guardWeight, this.guard ? 1 : 0, 10, dt);
     // Смена комбо, включая повтор того же удара. Длинный клип не перезапускается на 0.5 с.
-    const key = s === 'attack' ? 'attack:' + (p.state as AttackState).args.clip : s + (p.diving ? 'D' : '') + (p.perched ? 'P' : '');
+    const key = s === 'attack' ? 'attack:' + (p.state as AttackState).args.clip : s + (p.diving ? 'D' : '') + (p.perched ? 'P' : '') + (p.seated ? 'S' : '');
     const restart = p.stateT < this.previousStateT;
     this.previousStateT = p.stateT;
     if (key !== this.key || restart) {
@@ -198,7 +202,7 @@ export class HeroAnimator {
     // Корень модели: положение, ориентация и сальто.
     const rollDrop = 0.29 + 0.18 * Math.sin(Math.PI * p.spin.t);
     this.drop = damp(this.drop, s === 'roll' ? rollDrop : 0, 24, dt);
-    model.root.position.copy(p.pos).add(p.offset);
+    model.root.position.copy(p.pos).add(p.offset).add(p.seat);
     model.root.quaternion.copy(p.quat);
     model.pivot.position.set(0, -this.drop, 0);
     // Если комбо прервали, заканчиваем тот же поворот, а не переходим на другую кривую.
@@ -215,7 +219,7 @@ export class HeroAnimator {
     rig.root.updateWorldMatrix(false, false);
 
     // Взгляд следует за камерой.
-    const free = s === 'ground' || s === 'air' || s === 'swing';
+    const free = (s === 'ground' || s === 'air' || s === 'swing') && !p.seated;
     const rel = wrapAngle(camYaw - p.yaw);
     const ly = free && Math.abs(rel) < 2.2 && !p.overlay ? clamp(rel, -1, 1) : 0;
     this.look = damp(this.look, ly, 7, dt);
@@ -240,8 +244,8 @@ export class HeroAnimator {
       this.reach(BI.uaR, wantR, this.dirR, this.armR);
     }
 
-    const fight = s === 'attack' || (this.guard && s === 'ground' && !p.perched);
-    const rest = s === 'ground' && !p.perched ? 0.17 + 0.38 * smoothstep(1, 8, p.speed) : 0;
+    const fight = s === 'attack' || (this.guard && s === 'ground' && !p.perched && !p.seated);
+    const rest = s === 'ground' && !p.perched && !p.seated ? 0.17 + 0.38 * smoothstep(1, 8, p.speed) : 0;
     // На стене хват кистей берётся из клипа лазания (в файле редактора — проценты).
     const restL = s === 'crawl' ? this.crawlGripL : rest;
     const restR = s === 'crawl' ? this.crawlGripR : rest;

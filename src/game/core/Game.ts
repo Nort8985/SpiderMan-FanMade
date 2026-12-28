@@ -5,6 +5,7 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { CameraRig } from '../camera/CameraRig';
 import { HeroAnimator } from '../character/HeroAnimator';
 import { HeroModel, SUITS } from '../character/HeroModel';
+import { BI } from '../character/Rig';
 import { Combat } from '../combat/Combat';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { Beacons } from '../missions/Beacons';
@@ -32,8 +33,7 @@ import { Input } from './Input';
 import { damp, lenXZ, saturate, smoothstep } from './math';
 import { defaultSettings, DIFFICULTY, keyLabel, mergeSettings, type QualityName, type Settings } from './Settings';
 
-const TOUCH_NAMES: Record<string, string> = { web: 'НИТЬ', webAlt: 'РЫВОК', jump: 'ПРЫЖОК', sprint: 'БЕГ', attack: 'УДАР', special: 'ШЁЛК', dodge: 'УКЛОН', interact: 'ДЕЙСТВИЕ', forward: 'джойстик' };
-const ORDER: QualityName[] = ['low', 'medium', 'high', 'ultra'];
+const TOUCH_NAMES: Record<string, string> = { web: 'ПАУТИНА', webAlt: 'РЫВОК', jump: 'ПРЫЖОК', sprint: 'БЕГ', attack: 'УДАР', special: 'ВЫСТРЕЛ', dodge: 'УКЛОН', interact: 'ДЕЙСТВИЕ', forward: 'джойстик' };
 const _v = new Vector3();
 const _w = new Vector3();
 const _wind = new Vector3();
@@ -77,7 +77,10 @@ export class Game {
   anchorReady = false;
   fps = 60;
   preset: Preset;
+  /** Стартовый пресет по железу. Пользователь может выбрать другой в настройках. */
   autoName: QualityName;
+  /** Предельная ширина кадра у видеокарты при текущих пропорциях окна. */
+  maxResolution = 7680;
 
   private raf = 0;
   private last = 0;
@@ -94,7 +97,7 @@ export class Game {
   private bannerT = 0;
   private hintT = 0;
   private dialT = 0;
-  private perf = { acc: 0, n: 0, good: 0, bad: 0 };
+  private perf = { acc: 0, n: 0 };
   private hinted = new Set<string>();
   private disposers: (() => void)[] = [];
   /** Кадров отрисовано: нужно автотестам. */
@@ -156,7 +159,7 @@ export class Game {
     this.world = o.world;
     this.input = new Input(o.canvas, o.settings);
     this.input.isTouch = o.touch;
-    this.input.pad.onConnect = (name) => toast({ title: 'Геймпад подключён', text: `${name}: RT — нить, LT — рывок, A — прыжок`, kind: 'good' });
+    this.input.pad.onConnect = (name) => toast({ title: 'Геймпад подключён', text: `${name}: RT — паутина, LT — рывок, A — прыжок`, kind: 'good' });
     this.input.pad.onDisconnect = () => toast({ title: 'Геймпад отключён', text: 'Управление вернулось к клавиатуре', kind: 'info' });
     this.mobile = new MobileControls(this.input, o.settings);
     this.audio = new AudioEngine(o.settings);
@@ -310,7 +313,6 @@ export class Game {
     const q = this.touch ? phonePreset(base) : base;
     if (q !== this.preset) {
       this.preset = q;
-      this.pipe.scale = 1;
       this.pipe.setQuality(q);
       this.world.setQuality(q);
       this.crowd.setCount(q.crowd);
@@ -318,10 +320,13 @@ export class Game {
       this.fx.setMax(q.particles);
     }
     for (const m of this.crowd.mesh.meshes) m.castShadow = q.shadow >= 2048;
-    if (!s.graphics.dynamicResolution && this.pipe.scale !== 1) {
-      this.pipe.scale = 1;
+    // Сначала пресет (он перерисовывает буфер), затем ширина — она не зависит от качества.
+    const width = s.graphics.resolutionWidth ? Math.min(s.graphics.resolutionWidth, this.maxResolution) : 0;
+    if (this.pipe.width !== width) {
+      this.pipe.width = width;
       this.resize();
     }
+    this.maxResolution = this.pipe.capWidth;
     this.pipe.bloomOn = s.graphics.bloom;
     this.pipe.speedFx = s.graphics.speedFx;
     this.world.sky.rate = 24 / (Math.max(4, s.gameplay.dayMinutes) * 60);
@@ -364,8 +369,8 @@ export class Game {
     this.input.releaseAll();
     this.input.releaseLock();
     const r = this.missions.places;
-    // Стоит у парапета, а не сидит на самом краю: костюм и город читаются сразу.
-    this.placeStanding(r.ledge.x - Math.sin(r.yaw) * 1.7, r.ledge.y, r.ledge.z - Math.cos(r.yaw) * 1.7, r.yaw);
+    // Заставка: герой сидит на самом краю парапета и смотрит на улицу.
+    this.placeSeated(r.ledge, r.spawn.y, r.ledgeNormal);
     this.world.sky.hour = 18.55;
     this.world.sky.setWeather('clear', true);
     this.world.sky.autoWeather = false;
@@ -407,12 +412,23 @@ export class Game {
     return true;
   }
 
-  private placeStanding(x: number, y: number, z: number, yaw: number) {
-    const p = this.player;
-    p.teleport(x, y + STAND + 0.08, z, yaw);
-    for (let i = 0; i < 40 && p.state.name !== 'ground'; i++) p.update(1 / 60);
-    p.perched = false;
+  /** Капсула остаётся на крыше, модель смотрит перпендикулярно борту. */
+  private placeSeated(ledge: Vector3, roof: number, normal: Vector3) {
+    const p = this.player, yaw = Math.atan2(normal.x, normal.z);
+    p.teleport(ledge.x - normal.x * 1.7, roof + STAND + 0.02, ledge.z - normal.z * 1.7, yaw);
+    p.change('ground');
     p.uprightPose();
+    p.perched = false;
+    p.seated = true;
+    p.overlay = null;
+    p.spin.t = 1;
+    p.spin.angle = 0;
+    p.hurtFlash = 0;
+    p.quat.setFromAxisAngle(_v.set(0, 1, 0), yaw);
+    p.foot = STAND;
+    // Таз в poseSeated: y=0.41, z=-0.10. Оставляем место для толщины бедра.
+    p.seat.copy(ledge).addScaledVector(normal, 0.16).sub(p.pos);
+    p.seat.y += STAND - 0.41 + 0.105;
   }
 
   start(fresh: boolean) {
@@ -569,7 +585,12 @@ export class Game {
       if (this.input.pressed('upgrades')) return this.pause('upgrades');
     }
 
-    p.update(sdt);
+    // В заставке герой сидит на парапете: не даём физике сбросить позу посадки
+    // (в меню не бывает ни ввода, ни заданий, ни боя).
+    if (menu) {
+      p.stateT += sdt;
+      p.time += sdt;
+    } else p.update(sdt);
     this.beacons.begin();
     this.halos.begin();
     if (!menu) {
@@ -630,7 +651,7 @@ export class Game {
     const n = this.finds.taken.size, all = this.finds.spots.length;
     this.audio.play('collect');
     this.fx.glow(this.finds.spots[i], '#ffd27a', 1.6, 0.7);
-    toast({ title: 'Шёлковый кокон', text: `Найдено ${n} из ${all}`, kind: 'reward' });
+    toast({ title: 'Паучий тайник', text: `Найдено ${n} из ${all}`, kind: 'reward' });
     this.events.emit('collectible', { found: n, total: all });
     this.progress.addXp(n === all ? 400 : 18);
     this.web.silk = this.web.maxSilk;
@@ -639,16 +660,17 @@ export class Game {
 
   private menuCamera(dt: number) {
     this.menuT += dt;
-    const p = this.player.pos, c = this.cam.camera, wide = c.aspect > 1.1;
-    // Три четверти сзади: видны визор, грудь и улица впереди.
-    const a = this.missions.places.yaw + Math.PI * 0.62 + Math.sin(this.menuT * 0.08) * 0.22;
-    const d = wide ? 5.1 : 6.2;
-    c.position.set(p.x + Math.sin(a) * d, p.y + 1.55 + Math.sin(this.menuT * 0.13) * 0.18, p.z + Math.cos(a) * d);
-    // Смещение взгляда влево от героя — сам он остаётся в правой части кадра, меню слева.
-    _v.set(-Math.cos(a), 0, Math.sin(a)).multiplyScalar(wide ? 1.45 : 0.25);
-    _w.set(p.x, p.y + (wide ? 0.85 : 0.2), p.z).add(_v);
+    const c = this.cam.camera, portrait = c.aspect < 1;
+    const at = this.hero.root.position;
+    const headY = this.hero.rig.bones[BI.head].getWorldPosition(_w).y;
+    const a = this.player.yaw - 1.14 + Math.sin(this.menuT * 0.08) * 0.13;
+    const d = portrait ? 5.2 : 3.45;
+    const fov = portrait ? 58 : 46;
+    c.position.set(at.x + Math.sin(a) * d, headY + 0.68 + Math.sin(this.menuT * 0.13) * 0.09, at.z + Math.cos(a) * d);
+    // В горизонтали оставляем свободной левую часть, в вертикали — низ под заголовок.
+    const side = d * Math.tan(fov * Math.PI / 360) * Math.min(c.aspect, 2.2) * (portrait ? 0.12 : 0.48);
+    _w.set(at.x - Math.cos(a) * side, headY + (portrait ? -2.35 : 0.06), at.z + Math.sin(a) * side);
     c.lookAt(_w);
-    const fov = wide ? 50 : 62;
     if (c.fov !== fov) {
       c.fov = fov;
       c.updateProjectionMatrix();
@@ -742,10 +764,10 @@ export class Game {
     else if (s === 'swing' && p.stateT > 1.6) say('reel', t ? 'На нити «РЫВОК» подтягивает к точке крепления' : `На нити [${keyLabel(k.webAlt)}] подтягивает к точке крепления`);
     else if (s === 'swim') say('swim', t ? '«ПРЫЖОК» — выпрыгнуть из воды' : `[${keyLabel(k.jump)}] — выпрыгнуть из воды`);
     else if (this.combat.focus >= 100 && this.enemies.engaged > 0) say('focus', t ? 'Сосредоточенность полна: рядом с врагом нажмите «ДЕЙСТВИЕ» для добивания' : `Сосредоточенность полна: рядом с врагом нажмите [${keyLabel(k.interact)}] для добивания`);
-    else if (this.enemies.engaged > 2 && this.web.silk > 3) say('whirl', t ? 'Удержание «ШЁЛК» — вихрь: опутывает всех вокруг' : `Удержание [${keyLabel(k.special)}] — вихрь: опутывает всех вокруг`);
+    else if (this.enemies.engaged > 2 && this.web.silk > 3) say('whirl', t ? 'Удержание «ВЫСТРЕЛ» — вихрь: опутывает всех вокруг' : `Удержание [${keyLabel(k.special)}] — вихрь: опутывает всех вокруг`);
   }
 
-  /** Динамическое качество: сначала разрешение, затем пресет (только в режиме «авто»). */
+  /** Замер FPS. Разрешение и пресет здесь не меняются: их задаёт пользователь. */
   private adapt(raw: number) {
     if (raw > 0.4 || document.hidden) return;
     const m = this.perf;
@@ -754,31 +776,6 @@ export class Game {
     if (m.acc < 0.7) return;
     this.fps = m.n / m.acc;
     m.acc = m.n = 0;
-    if (!this.settings.graphics.dynamicResolution || this.mode === 'pause') return;
-    const min = this.touch ? 0.5 : 0.66;
-    if (this.fps < 50) {
-      m.good = 0;
-      m.bad++;
-      if (m.bad >= 2 && this.pipe.scale > min) {
-        this.pipe.scale = Math.max(min, this.pipe.scale - (this.fps < 34 ? 0.14 : 0.07));
-        m.bad = 0;
-        this.resize();
-      } else if (m.bad >= (this.touch ? 4 : 6) && this.fps < 40 && this.settings.graphics.quality === 'auto') {
-        const i = ORDER.indexOf(this.autoName);
-        m.bad = 0;
-        if (i > 0) {
-          this.autoName = ORDER[i - 1];
-          this.applySettings(false);
-        }
-      }
-    } else if (this.fps > 57) {
-      m.bad = 0;
-      if (++m.good >= 5 && this.pipe.scale < 1) {
-        m.good = 0;
-        this.pipe.scale = Math.min(1, this.pipe.scale + 0.05);
-        this.resize();
-      }
-    } else m.bad = Math.max(0, m.bad - 1);
   }
 
   dispose() {

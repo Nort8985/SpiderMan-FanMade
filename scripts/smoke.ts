@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { clamp, damp, easeInOut, hash01, lerp, RNG, saturate, smoothstep, TAU, wrapAngle } from '../src/game/core/math';
 import { DIFFICULTY, defaultSettings, keyLabel, mergeSettings, type Difficulty } from '../src/game/core/Settings';
 import { detectQuality, phonePreset, PRESETS } from '../src/game/render/Quality';
+import { customResolution, resolutionOptions, resolutionValue } from '../src/game/render/Resolution';
 import { CityPlan } from '../src/game/world/CityPlan';
 import { CityField } from '../src/game/world/CityField';
 import { archY, cableY, PYLON_T, railPillars } from '../src/game/world/CityColliders';
@@ -28,8 +29,9 @@ import { names, preset } from '../src/dev/editor/presets';
 import { angles, exportMotion, MotionSample, parseMotion } from '../src/game/character/MotionClip';
 import { MOTIONS } from '../src/game/character/motions';
 import { BI, Pose, Rig } from '../src/game/character/Rig';
-import { applyCrawl, CLIPS, type ClipName, poseSwing } from '../src/game/character/Poses';
+import { applyCrawl, CLIPS, type ClipName, posePerch, poseSeated, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
+
 
 let failed = 0;
 let passed = 0;
@@ -183,6 +185,22 @@ test('mergeSettings сохраняет валидные пользователь
   assert.equal(merged.gameplay.dayMinutes, 12);
   // остальное — из базы
   assert.equal(merged.graphics.speedFx, base.graphics.speedFx);
+});
+
+test('разрешение: окно, готовые ширины и своя ширина', () => {
+  assert.deepEqual(resolutionOptions(1920).map(([id]) => id), ['native', '1280', '1600', '1920', 'custom']);
+  assert.equal(resolutionValue(0, 3840), 'native');
+  assert.equal(resolutionValue(1920, 3840), '1920');
+  assert.equal(resolutionValue(1440, 3840), 'custom');
+  assert.equal(resolutionValue(3840, 1920), '1920');
+  assert.equal(resolutionValue(3000, 1920), '1920');
+  assert.equal(resolutionValue(2560, 2560), '2560');
+  assert.equal(resolutionValue(0, 1920), 'native');
+  assert.equal(customResolution(0, 3840), 1440);
+  assert.equal(customResolution(1920, 3840), 1440);
+  assert.equal(customResolution(1000, 3840), 1000);
+  assert.equal(customResolution(3840, 3840), 1440);
+  assert.equal(customResolution(999, 320), 320);
 });
 
 test('keyLabel понятен для клавиш и мыши', () => {
@@ -490,6 +508,11 @@ test('улучшения покупаются по правилам и не ух
     ids.add(u.id);
     assert.ok(u.cost > 0 && u.max > 0, `улучшение ${u.id} с бесплатным или нулевым уровнем`);
   }
+  assert.deepEqual(UPGRADES.map((u) => u.name), [
+    'Паучья выносливость', 'Ускоренная регенерация', 'Сила паука', 'Паучье чутьё',
+    'Скорость паука', 'Дальний бросок паутины', 'Запас паутины', 'Быстрое плетение',
+  ]);
+  for (const u of UPGRADES) assert.ok(!/кокон|пыльц|катушк/i.test(u.name + u.text), 'остались не-паучьи названия');
   const first = UPGRADES[0];
   assert.equal(pr.buy(first.id), true, 'первая покупка не прошла');
   assert.equal(pr.rank(first.id), 1);
@@ -758,6 +781,53 @@ test('игра берёт лазание из клипа, поза общая д
   // Поза пишется в общий скелет героя, а обе модели-костюма садятся на его кости.
   assert.ok(readFileSync('src/game/character/ImportedSuit.ts', 'utf8').includes('rig.bones'));
   assert.equal(SUITS.length, 2);
+});
+
+group('Заставка (src/game/core/Game.ts)');
+
+test('в главном меню герой сидит на гребне парапета, капсула остаётся на крыше', () => {
+  const game = readFileSync('src/game/core/Game.ts', 'utf8');
+  const anim = readFileSync('src/game/character/HeroAnimator.ts', 'utf8');
+  const player = readFileSync('src/game/player/Player.ts', 'utf8');
+  assert.ok(game.includes('this.placeSeated(r.ledge, r.spawn.y, r.ledgeNormal)'), 'toMenu не сажает героя на край');
+  assert.ok(/placeSeated\([\s\S]{0,1200}p\.seated = true/.test(game), 'посадка не включает позу заставки');
+  assert.ok(game.includes('p.seat.copy(ledge)'), 'модель не смещается на гребень');
+  assert.ok(anim.includes('.add(p.seat)'), 'аниматор не учитывает смещение модели');
+  assert.ok(/teleport\([\s\S]{0,500}this\.seat\.set\(0, 0, 0\)/.test(player), 'teleport не сбрасывает смещение модели');
+  assert.ok(/teleport\([\s\S]{0,500}this\.seated = false/.test(player), 'teleport не выключает позу заставки');
+  assert.ok(/placeSeated\([\s\S]{0,1200}p\.change\('ground'\)/.test(game), 'в меню не задано состояние героя');
+});
+
+test('поза на краю: таз на гребне, колени и ступни за парапетом, руки не проваливаются в него', () => {
+  const game = readFileSync('src/game/core/Game.ts', 'utf8');
+  const pose = new Pose(), rig = new Rig(), perch = new Pose(), ref = new Rig();
+  poseSeated(pose, 0);
+  rig.apply(pose);
+  posePerch(perch, 0);
+  ref.apply(perch);
+  // Поза на карнизе после рывка осталась прежней, у заставки отдельная поза.
+  assert.ok(ref.wp[BI.head].z > 0.3 && ref.wp[BI.knL].y < ref.wp[BI.hips].y, 'изменена боевая поза на карнизе');
+  const hips = rig.wp[BI.hips];
+  assert.ok(game.includes('STAND - 0.41') && Math.abs(hips.y - 0.41) < 1e-6);
+  for (const foot of [BI.ftL, BI.ftR]) {
+    assert.ok(rig.wp[foot].z > hips.z + 0.2, 'ступни не вынесены вперёд к обрыву');
+    assert.ok(rig.wp[foot].y < hips.y - 0.2, 'ступни не свисают ниже таза');
+  }
+  for (const hand of [BI.hdL, BI.hdR]) {
+    // Кисти лежат рядом с бёдрами, чуть выше коленей, а не уходят в бетон или за голову.
+    assert.ok(rig.wp[hand].y > rig.wp[BI.knL].y - 0.06, 'кисть проваливается внутрь парапета');
+    assert.ok(rig.wp[hand].y < hips.y + 0.08, 'руки задраны выше сидящего тела');
+  }
+});
+
+test('герой садится на гребень той же крыши, где стартует игра', () => {
+  const places = new Places(new CityPlan());
+  const { ledge, ledgeNormal: n, spawn } = places;
+  const wall = places.plan.boxes.find(b => b.solid && b.y === spawn.y && Math.abs(b.x - ledge.x) < b.w / 2 && Math.abs(b.z - ledge.z) < b.d / 2);
+  assert.ok(wall && Math.abs(wall.y + wall.h - ledge.y) < 1e-6);
+  assert.ok(n.x * (ledge.x - spawn.x) + n.z * (ledge.z - spawn.z) > 0);
+  assert.equal(Math.abs(n.x) * wall.w + Math.abs(n.z) * wall.d, 0.36);
+  assert.ok(places.ledge.y > places.spawn.y && places.spawn.open);
 });
 
 group('Карта города (src/ui/cityMap.ts)');

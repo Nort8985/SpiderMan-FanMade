@@ -60,14 +60,14 @@ export const xpFor = (level: number) => 120 + (level - 1) * 80;
 
 export interface Upgrade { id: string; name: string; text: string; max: number; cost: number }
 export const UPGRADES: Upgrade[] = [
-  { id: 'vital', name: 'Плотный кокон', text: '+25 к здоровью', max: 3, cost: 1 },
-  { id: 'mend', name: 'Заживление', text: 'Здоровье восстанавливается на 60% быстрее', max: 2, cost: 1 },
-  { id: 'strike', name: 'Тяжёлая пыльца', text: '+15% к урону', max: 3, cost: 1 },
-  { id: 'focus', name: 'Чувство нити', text: 'Сосредоточенность копится на 25% быстрее', max: 2, cost: 1 },
-  { id: 'wing', name: 'Попутный ветер', text: '+8% к скорости полёта и рывков', max: 3, cost: 1 },
-  { id: 'reach', name: 'Дальний рывок', text: '+14 м к дальности рывка', max: 2, cost: 1 },
-  { id: 'spool', name: 'Запасные катушки', text: '+2 заряда шёлка', max: 2, cost: 1 },
-  { id: 'spin', name: 'Быстрое прядение', text: 'Шёлк восстанавливается на 40% быстрее', max: 2, cost: 1 },
+  { id: 'vital', name: 'Паучья выносливость', text: '+25 к здоровью', max: 3, cost: 1 },
+  { id: 'mend', name: 'Ускоренная регенерация', text: 'Здоровье восстанавливается на 60% быстрее', max: 2, cost: 1 },
+  { id: 'strike', name: 'Сила паука', text: '+15% к урону', max: 3, cost: 1 },
+  { id: 'focus', name: 'Паучье чутьё', text: 'Сосредоточенность копится на 25% быстрее', max: 2, cost: 1 },
+  { id: 'wing', name: 'Скорость паука', text: '+8% к скорости полёта и рывков', max: 3, cost: 1 },
+  { id: 'reach', name: 'Дальний бросок паутины', text: '+14 м к дальности рывка', max: 2, cost: 1 },
+  { id: 'spool', name: 'Запас паутины', text: '+2 заряда паутины', max: 2, cost: 1 },
+  { id: 'spin', name: 'Быстрое плетение', text: 'Паутина восстанавливается на 40% быстрее', max: 2, cost: 1 },
 ];
 
 /** Опыт, уровни, улучшения и костюмы. */

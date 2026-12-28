@@ -59,6 +59,11 @@ export class Player {
   orientRate = 14;
   readonly quat = new Quaternion();
   readonly offset = new Vector3();
+  /**
+   * Смещение видимой модели относительно физической капсулы. В заставке герой сидит
+   * на гребне парапета, а капсула остаётся на крыше: гребень шириной 36 см её не удержит.
+   */
+  readonly seat = new Vector3();
   foot = STAND;
   private tQuat = new Quaternion();
 
@@ -83,6 +88,8 @@ export class Player {
   diving = false;
   /** Присел на краю после рывка — до первого движения. */
   perched = false;
+  /** Сидит на краю в заставке главного меню. */
+  seated = false;
   time = 0;
   stateT = 0;
   /** Сколько раз подряд сцепились без касания земли. */
@@ -160,6 +167,8 @@ export class Player {
     this.pos.set(x, y, z);
     this.vel.set(0, 0, 0);
     this.offset.set(0, 0, 0);
+    this.seat.set(0, 0, 0);
+    this.seated = false;
     this.boostT = 0;
     this.yaw = yaw;
     this.wantWeb = null;
