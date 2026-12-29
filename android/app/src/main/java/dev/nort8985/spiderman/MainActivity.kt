@@ -51,10 +51,30 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updater = GameUpdater(this)
 
+        // Карта обновляется вместе с игрой: /update/meridian.map.json берётся из скачанной
+        // копии, а если её ещё нет — из assets APK. Остальные файлы /update/ — как раньше.
+        val assets = WebViewAssetLoader.AssetsPathHandler(this)
+        val updated = WebViewAssetLoader.InternalStoragePathHandler(this, updater.dir)
+        val updateHandler = WebViewAssetLoader.PathHandler { path ->
+            if (path == GameUpdater.MAP_NAME && !updater.hasDownloadedMap) {
+                // Встроенная карта лежит в assets рядом с index.html (gameAssets/meridian.map.json).
+                assets.handle(path)
+            } else {
+                val res = updated.handle(path)
+                // Карта меняется без смены адреса — запрещаем WebView держать старую копию.
+                if (path == GameUpdater.MAP_NAME && res != null) {
+                    val headers = (res.responseHeaders ?: emptyMap()).toMutableMap()
+                    headers["Cache-Control"] = "no-cache"
+                    res.responseHeaders = headers
+                }
+                res
+            }
+        }
+
         loader = WebViewAssetLoader.Builder()
             .setDomain(HOST)
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .addPathHandler("/update/", WebViewAssetLoader.InternalStoragePathHandler(this, updater.dir))
+            .addPathHandler("/assets/", assets)
+            .addPathHandler("/update/", updateHandler)
             .build()
 
         web = WebView(this)
@@ -122,7 +142,10 @@ class MainActivity : Activity() {
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
     }
 
-    /** Открывает скачанную игру, а если её нет — встроенную в APK. */
+    /**
+     * Открывает скачанную игру, а если её нет — встроенную в APK.
+     * Карта ищется рядом со страницей: /update/meridian.map.json или /assets/meridian.map.json.
+     */
     private fun load() {
         val updated = !bundledOnly && updater.hasDownloaded && File(updater.dir, "index.html").isFile
         val page = if (updated) "https://$HOST/update/index.html" else "https://$HOST/assets/index.html"

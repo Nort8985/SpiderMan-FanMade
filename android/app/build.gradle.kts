@@ -69,9 +69,11 @@ dependencies {
 
 /** Переносит собранную игру в assets: копия всегда совпадает с docs/index.html. */
 val copyGame by tasks.registering(Copy::class) {
+    // Игра и карта города лежат рядом: игра читает ./meridian.map.json (и в APK, и на сайте).
     from(rootProject.file("../docs/index.html"))
+    from(rootProject.file("../public/meridian.map.json"))
     into(layout.buildDirectory.dir("gameAssets"))
-    rename { "index.html" }
+    rename { if (it == "index.html") "index.html" else "meridian.map.json" }
 }
 
 tasks.named("preBuild") { dependsOn(copyGame) }

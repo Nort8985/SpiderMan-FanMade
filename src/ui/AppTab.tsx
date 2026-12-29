@@ -29,6 +29,15 @@ export function AppTab({ game }: { game: Game }) {
       </div>
       <div className="row">
         <span className="row-label">
+          Карта города
+          <em>{info?.mapMode === 'update' ? 'скачана вместе с игрой' : 'встроена в APK при сборке'}</em>
+        </span>
+        <span className="tabular-nums text-silk/80">
+          {info?.mapMode === 'update' ? `${when(info.mapSavedAt ?? 0)} · ${megabytes(info.mapBytes ?? 0)}` : 'встроенная'}
+        </span>
+      </div>
+      <div className="row">
+        <span className="row-label">
           Оболочка
           <em>меняется только с новым APK</em>
         </span>

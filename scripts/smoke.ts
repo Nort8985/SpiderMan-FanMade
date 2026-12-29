@@ -1697,7 +1697,38 @@ test('офлайн-кэш на месте: service worker и его копиро
   assert.ok(!/importScripts\s*\(/.test(sw), 'sw.js тянет внешние скрипты — офлайн сломается');
   const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
   assert.ok(pkg.scripts['build:docs'].includes('docs/sw.js'), 'build:docs не копирует sw.js в docs');
+  assert.ok(pkg.scripts['build:docs'].includes('docs/meridian.map.json'), 'build:docs не копирует карту в docs');
   assert.ok(readFileSync('src/main.tsx', 'utf8').includes('serviceWorker'), 'вход игры не регистрирует service worker');
+});
+
+test('APK: карта обновляется вместе с игрой (обновлятор, assets, раздача /update/)', () => {
+  const updater = readFileSync('android/app/src/main/java/dev/nort8985/spiderman/GameUpdater.kt', 'utf8');
+  // Обновлятор скачивает и игру, и карту с сайта.
+  assert.ok(updater.includes('meridian.map.json'), 'GameUpdater не знает про карту');
+  assert.ok(/const val MAP_URL = "https:\/\/nort8985\.github\.io\/SpiderMan-FanMade\/meridian\.map\.json"/.test(updater), 'нет адреса карты на сайте');
+  assert.ok(updater.includes('hasDownloadedMap'), 'нет проверки скачанной карты');
+  assert.ok(updater.includes('"mapMode"') && updater.includes('"mapHash"'), 'в info() нет сведений о карте');
+  // Карта проверяется на правдоподобие и кладётся рядом с index.html.
+  assert.ok(updater.includes('looksLikeMap'), 'нет проверки, что скачанный файл — карта');
+  assert.ok(updater.includes('SpiderMap/1'), 'проверка карты не смотрит на формат');
+  assert.ok(updater.includes('MIN_MAP_BYTES'), 'нет минимального размера карты');
+
+  const activity = readFileSync('android/app/src/main/java/dev/nort8985/spiderman/MainActivity.kt', 'utf8');
+  // Раздача /update/: карта из скачанной копии, иначе — встроенная из assets.
+  assert.ok(activity.includes('addPathHandler("/update/", updateHandler)'), 'нет раздачи /update/');
+  assert.ok(activity.includes('GameUpdater.MAP_NAME'), 'MainActivity не знает имя файла карты');
+  assert.ok(activity.includes('updater.hasDownloadedMap'), 'нет отката на встроенную карту');
+  assert.ok(activity.includes('no-cache'), 'карта не запрещена к кэшированию');
+
+  // Gradle кладёт карту в assets рядом с index.html.
+  const gradle = readFileSync('android/app/build.gradle.kts', 'utf8');
+  assert.ok(gradle.includes('public/meridian.map.json'), 'copyGame не копирует карту в APK');
+  assert.ok(gradle.includes('gameAssets'), 'нет папки assets для игры');
+  // Workflow APK запускается при изменении public/ (карту теперь публикует редактор).
+  const workflow = readFileSync('.github/workflows/android.yml', 'utf8');
+  const ignore = /paths-ignore:([\s\S]*?)pull_request:/.exec(workflow);
+  assert.ok(ignore, 'в android.yml нет paths-ignore');
+  assert.ok(!ignore[1].includes("'public/**'"), 'android.yml всё ещё игнорирует изменения public/ — APK не пересоберётся после публикации карты');
 });
 
 test('иконка игры — постер: PNG в странице и адаптивная иконка APK', () => {

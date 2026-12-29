@@ -12,9 +12,14 @@ export interface ShellInfo {
   bytes: number;
   /** Когда скачано, мс. */
   savedAt: number;
+  /** 'update' — карта скачана вместе с игрой, 'bundled' — из APK. */
+  mapMode?: 'bundled' | 'update';
+  mapBytes?: number;
+  mapSavedAt?: number;
   /** Когда последний раз проверяли, мс. */
   checkedAt: number;
   hash: string;
+  mapHash?: string;
   shellVersion: string;
   url: string;
 }
