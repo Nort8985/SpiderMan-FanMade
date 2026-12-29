@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Редактор карт · SpiderManMyGame</title>
+  <link rel="stylesheet" href="/src/dev/map-editor/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l6 5-6 5M21 7l-6 5 6 5M9 12h6"/></svg><b>Редактор карт</b></div>
+    <div class="history">
+      <button id="undo" title="Отменить (Ctrl+Z)" data-icon="undo"></button>
+      <button id="redo" title="Повторить (Ctrl+Y)" data-icon="redo"></button>
+    </div>
+    <small id="status" role="status">Загрузка карты…</small>
+    <button id="panelLeft" class="panel-btn">Сцена</button>
+    <button id="panelRight" class="panel-btn">Инспектор</button>
+    <button id="newBtn" title="Новая пустая карта" data-icon="plus">Новая</button>
+    <button id="openBtn" title="Открыть файл карты" data-icon="import">Открыть</button>
+    <button id="exportBtn" title="Показать JSON карты" data-icon="copy">JSON</button>
+    <button id="saveBtn" class="primary" title="Скачать карту файлом (Ctrl+S)" data-icon="save">Сохранить</button>
+  </header>
+  <main>
+    <aside class="left">
+      <section>
+        <div class="heading"><h2>Добавить объект</h2></div>
+        <div id="addList" class="add-grid"></div>
+      </section>
+      <section class="grow">
+        <div class="heading"><h2>Иерархия</h2><button id="showAll" class="quiet" title="Показать все слои">Все слои</button></div>
+        <input id="search" type="search" placeholder="Поиск по имени или id…" autocomplete="off">
+        <div id="tree" class="tree" role="tree"></div>
+      </section>
+    </aside>
+    <div id="view">
+      <canvas id="scene"></canvas>
+      <div class="over top">
+        <div class="seg" role="group" aria-label="Инструмент">
+          <button id="modeTranslate" data-mode="translate" title="Перемещение (W)" aria-pressed="true">Перемещение</button>
+          <button id="modeRotate" data-mode="rotate" title="Вращение (E)" aria-pressed="false">Вращение</button>
+          <button id="modeScale" data-mode="scale" title="Масштаб (R)" aria-pressed="false">Масштаб</button>
+        </div>
+        <button id="snap" title="Привязка: шаг 0.5, поворот 15°, масштаб 0.1" aria-pressed="false">Привязка</button>
+        <span class="spacer"></span>
+        <button id="focusBtn" title="Навести камеру на выбранное (F)">Фокус</button>
+        <button id="topBtn" title="Вид сверху">Сверху</button>
+        <button id="resetViewBtn" title="Сбросить камеру">Камера</button>
+      </div>
+      <div id="hint">Клик — выбрать · гизмо — двигать · колесо — масштаб · правая кнопка — камера</div>
+      <div id="loading">Собираем сцену из карты…</div>
+    </div>
+    <aside class="right">
+      <div id="inspector"></div>
+    </aside>
+  </main>
+  <input id="file" type="file" accept=".json,application/json" hidden>
+  <dialog id="modal">
+    <div class="heading"><h1 id="dialogTitle"></h1><button id="close" title="Закрыть" data-icon="close"></button></div>
+    <p id="message" role="status"></p>
+    <textarea id="text" spellcheck="false" aria-label="JSON карты"></textarea>
+    <div class="bottom">
+      <button id="copy" data-icon="copy">Копировать</button>
+      <button id="download" data-icon="save">Скачать .json</button>
+      <span class="spacer"></span>
+      <button id="apply" title="Разобрать JSON из поля и заменить им карту">Загрузить текст</button>
+      <button id="confirm" class="primary"></button>
+    </div>
+  </dialog>
+  <script type="module" src="/src/dev/map-editor/main.ts"></script>
+</body>
+</html>

@@ -32,7 +32,8 @@ import { BI, Pose, Rig } from '../src/game/character/Rig';
 import { applyCrawl, CLIPS, type ClipName, posePerch, poseSeated, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
 import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFromEuler, quatRotate, vec3, vec3Length } from '../src/engine';
-import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT } from '../src/engine/map';
+import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT, MapHistory, MapIndex, addWithPatch, removeWithPatch, duplicateWithPatch, updateWithPatch, applyPatch, defaultEntity, mutateEntity, KIND_PREFIX, KIND_LAYER, cloneEntity } from '../src/engine/map';
+import { visualOf, outlineOf, propBox, syncDerivedData, KIND_ORDER, KIND_LABEL, KIND_DOT, DEFAULT_HIDDEN, MARKER_KINDS } from '../src/dev/map-editor/visual';
 
 
 let failed = 0;
@@ -1335,6 +1336,238 @@ test('кватернионы и клонирование сцены', () => {
   assert.equal(copy.children[0].name, 'child');
   assert.deepEqual(copy.transform.position, { x: 1, y: 2, z: 3 });
   assert.equal(scene.entities.length, 4);
+});
+
+group('Редактор карт: история, виды и геометрия (src/engine/map/edit.ts, src/dev/map-editor/visual.ts)');
+
+test('патчи add/update/duplicate/remove откатываются и повторяются без потерь', () => {
+  const doc = createEmptyDoc({ name: 'Правка' });
+  const history = new MapHistory(10);
+  const a = defaultEntity('building', doc, { x: 10, y: 0, z: -5 });
+  const pAdd = addWithPatch(doc, a);
+  history.record(pAdd);
+  assert.equal(doc.entities.length, 1);
+  assert.equal(doc.entities[0].id, 'building-1');
+  assert.equal(doc.entities[0].transform.position.x, 10);
+
+  const pUpd = updateWithPatch(doc, a.id, (e) => { e.transform.position.x = 25; e.name = 'Дом 2'; });
+  assert.ok(pUpd);
+  history.record(pUpd);
+  assert.equal(findEntity(doc, a.id)?.transform.position.x, 25);
+
+  const pDup = duplicateWithPatch(doc, a.id, 4);
+  assert.ok(pDup);
+  history.record(pDup);
+  assert.equal(doc.entities.length, 2);
+  const copy = findEntity(doc, pDup!.id)!;
+  assert.equal(copy.name, 'Дом 2 (копия)');
+  assert.equal(copy.transform.position.x, 29);
+  assert.notEqual(copy.id, a.id);
+
+  const pRem = removeWithPatch(doc, a.id);
+  assert.ok(pRem);
+  history.record(pRem);
+  assert.equal(doc.entities.length, 1);
+
+  // Откат всех четырёх шагов.
+  assert.equal(history.undo(doc)?.id, a.id);
+  assert.equal(doc.entities.length, 2);
+  assert.equal(findEntity(doc, a.id)?.name, 'Дом 2');
+  history.undo(doc);
+  assert.equal(doc.entities.length, 1);
+  history.undo(doc);
+  assert.equal(findEntity(doc, a.id)?.transform.position.x, 10);
+  assert.equal(findEntity(doc, a.id)?.name, 'Новое здание');
+  history.undo(doc);
+  assert.equal(doc.entities.length, 0);
+  assert.equal(history.canUndo, false);
+  assert.equal(history.canRedo, true);
+
+  // Повтор всех шагов.
+  while (history.canRedo) history.redo(doc);
+  assert.equal(doc.entities.length, 1);
+  assert.equal(findEntity(doc, copy.id)?.name, 'Дом 2 (копия)');
+  assert.equal(findEntity(doc, a.id), undefined);
+
+  // Новая правка очищает стек повтора.
+  const p2 = addWithPatch(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
+  history.record(p2);
+  assert.equal(history.canRedo, false);
+});
+
+test('updateWithPatch не записывает изменение, если мутатор вернул false', () => {
+  const doc = createEmptyDoc();
+  const e = addEntity(doc, defaultEntity('prop', doc));
+  const p = updateWithPatch(doc, e.id, (x) => { x.name = 'не должно сохраниться'; return false; });
+  assert.equal(p, null);
+  assert.equal(findEntity(doc, e.id)?.name, 'Новый реквизит');
+  const direct = mutateEntity(doc, e.id, (x) => { x.name = 'Можно'; });
+  assert.equal(direct?.name, 'Можно');
+});
+
+test('defaultEntity: у каждого вида свой префикс, слой и уникальный id', () => {
+  const doc = createEmptyDoc();
+  const kinds = ['building', 'road', 'prop', 'sign', 'roof', 'patch', 'bridge', 'spawn', 'enemy', 'collectible', 'missionPoint', 'entity'] as const;
+  for (const kind of kinds) {
+    const e = defaultEntity(kind, doc, { x: 1, y: 2, z: 3 });
+    assert.ok(e.id.startsWith(KIND_PREFIX[kind] + '-'), `${kind}: id ${e.id}`);
+    assert.equal(e.kind, kind);
+    assert.equal(e.layer, KIND_LAYER[kind]);
+    assert.equal(e.transform.position.x, 1);
+    addEntity(doc, e);
+  }
+  assert.equal(new Set(doc.entities.map((e) => e.id)).size, kinds.length, 'id повторяются');
+  assert.ok(validateMap(doc).ok);
+});
+
+test('история ограничена по длине и очищается', () => {
+  const doc = createEmptyDoc();
+  const h = new MapHistory(3);
+  for (let i = 0; i < 5; i++) {
+    const e = defaultEntity('entity', doc, { x: i, y: 0, z: 0 });
+    h.record(addWithPatch(doc, e));
+  }
+  assert.equal(h.undoCount, 3);
+  while (h.canUndo) h.undo(doc);
+  assert.equal(doc.entities.length, 2, 'самые старые шаги вытеснены');
+  h.clear();
+  assert.equal(h.canUndo, false);
+  assert.equal(h.canRedo, false);
+});
+
+test('applyPatch вставляет сущность обратно на её место в списке', () => {
+  const doc = createEmptyDoc();
+  const a = addEntity(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
+  const b = addEntity(doc, defaultEntity('prop', doc, { x: 1, y: 0, z: 0 }));
+  const c = addEntity(doc, defaultEntity('prop', doc, { x: 2, y: 0, z: 0 }));
+  const patch = removeWithPatch(doc, b.id)!;
+  assert.deepEqual(doc.entities.map((e) => e.id), [a.id, c.id]);
+  applyPatch(doc, patch, true);
+  assert.deepEqual(doc.entities.map((e) => e.id), [a.id, b.id, c.id]);
+  applyPatch(doc, patch, false);
+  assert.deepEqual(doc.entities.map((e) => e.id), [a.id, c.id]);
+});
+
+test('MapIndex: поиск по id и переиндексация после вставки/удаления', () => {
+  const doc = createEmptyDoc();
+  for (let i = 0; i < 20; i++) addEntity(doc, defaultEntity('prop', doc, { x: i, y: 0, z: 0 }));
+  const index = new MapIndex(doc);
+  assert.equal(index.get('prop-1'), 0);
+  assert.equal(index.get('prop-20'), 19);
+  assert.equal(index.get('нет-такого'), -1);
+  const p = removeWithPatch(doc, 'prop-5')!;
+  index.reindexFrom(doc, p.index);
+  assert.equal(index.get('prop-5'), -1);
+  assert.equal(index.get('prop-6'), 4);
+  assert.equal(index.get('prop-20'), 18);
+  applyPatch(doc, p, true);
+  index.reindexFrom(doc, p.index);
+  assert.equal(index.get('prop-5'), 4);
+  assert.equal(index.get('prop-20'), 19);
+});
+
+test('visualOf: у каждого вида конечные числа, разумный цвет и габарит выделения', () => {
+  const doc = createEmptyDoc();
+  const kinds = ['building', 'road', 'block', 'bridge', 'roof', 'patch', 'prop', 'sign', 'entity', 'perch', 'spawn', 'enemy', 'collectible', 'missionPoint'] as const;
+  for (const kind of kinds) {
+    const e = defaultEntity(kind, doc, { x: 3, y: 1, z: -2 });
+    const v = visualOf(e);
+    assert.ok(/^#[0-9a-f]{6}$/i.test(v.color), `${kind}: цвет ${v.color}`);
+    for (const n of [...v.position, ...v.rotation, ...v.scale]) assert.ok(Number.isFinite(n), `${kind}: не число`);
+    const b = outlineOf(v);
+    assert.equal(b.scale.length, 3);
+    assert.ok(KIND_DOT[kind].startsWith('#'));
+    assert.ok(KIND_LABEL[kind].length > 0);
+  }
+  assert.equal(new Set(KIND_ORDER).size, 14, 'в порядке видов пропущен вид');
+  assert.ok(DEFAULT_HIDDEN.length >= 1);
+  assert.ok(MARKER_KINDS.has('perch') && !MARKER_KINDS.has('building'));
+});
+
+test('visualOf: размеры и цвета берутся из data (здание, покрытие, вывеска, реквизит)', () => {
+  const house = makeEntity('building-1', 'Дом', 'building', { position: { x: 1, y: 20, z: 2 }, scale: { x: 10, y: 40, z: 12 } }, { tint: '#123456', style: 1 });
+  const v = visualOf(house);
+  assert.deepEqual(v.position, [1, 20, 2]);
+  assert.deepEqual(v.scale, [10, 40, 12]);
+  assert.equal(v.color, '#123456');
+
+  const patch = makeEntity('patch-1', 'Газон', 'patch', { position: { x: 0, y: 0.2, z: 0 }, scale: { x: 30, y: 0.2, z: 20 } }, { kind: 'grass' });
+  const pv = visualOf(patch);
+  assert.ok(Math.abs(pv.position[1] - 0.1) < 1e-9, 'низ покрытия должен лежать на y=0');
+  assert.equal(pv.scale[1], 0.2);
+  assert.notEqual(pv.color, visualOf(makeEntity('p2', 'Мост', 'patch', {}, { kind: 'pave' })).color);
+
+  const sign = makeEntity('sign-1', 'Вывеска', 'sign', { position: { x: 5, y: 8, z: 0 }, rotation: { x: 0, y: 1.5, z: 0 } }, { w: 3, h: 1.5, textId: 2 });
+  const sv = visualOf(sign);
+  assert.deepEqual(sv.scale, [3, 1.5, 0.22]);
+  assert.equal(sv.rotation[1], 1.5);
+
+  const lamp = makeEntity('prop-1', 'Фонарь', 'prop', { position: { x: 0, y: 0.18, z: 0 }, scale: { x: 0.72, y: 0.72, z: 0.72 } }, { type: 'lamp' });
+  const lv = visualOf(lamp);
+  const lb = propBox(lamp);
+  assert.ok(lb.h > lb.w, 'фонарь должен быть выше, чем шире');
+  assert.ok(Math.abs(lv.position[1] - (0.18 + lb.h / 2)) < 1e-9, 'реквизит стоит на точке опоры');
+  const bench = makeEntity('prop-2', 'Скамья', 'prop', { position: { x: 0, y: 0, z: 0 } }, { type: 'bench' });
+  assert.ok(propBox(bench).h < lb.h);
+});
+
+test('syncDerivedData: после гизмо размеры в data совпадают с трансформом (иначе игра не увидит правку)', () => {
+  const doc = createEmptyDoc();
+  const house = defaultEntity('building', doc);
+  house.transform.position = { x: 12, y: 30, z: -4 };
+  house.transform.scale = { x: 20, y: 50, z: 18 };
+  syncDerivedData(house);
+  assert.deepEqual(house.data.size, { w: 20, h: 50, d: 18 });
+  assert.equal(house.data.baseY, 5);
+  // Круговорот через PlanFromMap-подобное чтение: h = size.h, y = baseY.
+  assert.equal(house.data.size && (house.data.size as { h: number }).h, 50);
+
+  const road = defaultEntity('road', doc);
+  road.transform.scale = { x: 30, y: 1, z: 140 };
+  syncDerivedData(road);
+  assert.equal(road.data.halfWidth, 15);
+  road.data.axis = 'z';
+  syncDerivedData(road);
+  assert.equal(road.data.halfWidth, 70);
+
+  const bridge = defaultEntity('bridge', doc);
+  bridge.transform.position = { x: 10, y: 6, z: 0 };
+  bridge.transform.scale = { x: 80, y: 6, z: 24 };
+  syncDerivedData(bridge);
+  assert.equal(bridge.data.x0, -30);
+  assert.equal(bridge.data.x1, 50);
+  assert.equal(bridge.data.hw, 12);
+  assert.equal(bridge.data.rise, 6);
+
+  // Вывеска читает размер из data — значит, при правке гизмо его тоже надо синхронизировать.
+  const sign = defaultEntity('sign', doc);
+  sign.transform.scale = { x: 5, y: 2, z: 0.22 };
+  syncDerivedData(sign);
+  assert.equal(sign.data.w, 5);
+  assert.equal(sign.data.h, 2);
+});
+
+test('редактирование карты не ломает формат: сериализация → разбор → проверка', () => {
+  const doc = exportCityPlan(new CityPlan());
+  const before = doc.entities.length;
+  const history = new MapHistory();
+  const added = defaultEntity('prop', doc, { x: 5, y: 0.18, z: 5 });
+  history.record(addWithPatch(doc, added));
+  const removed = doc.entities.find((e) => e.kind === 'sign')!;
+  history.record(removeWithPatch(doc, removed.id)!);
+  const dup = duplicateWithPatch(doc, added.id)!;
+  history.record(dup);
+  assert.equal(doc.entities.length, before + 1);
+  const text = serializeMap(doc, { compact: true });
+  const parsed = parseMap(text);
+  assert.equal(parsed.entities.length, before + 1);
+  assert.ok(validateMap(parsed).ok);
+  assert.equal(findEntity(parsed, removed.id), undefined);
+  assert.equal(findEntity(parsed, dup.id)?.name, 'Новый реквизит (копия)');
+  // Клон сущности независим от оригинала.
+  const copy = cloneEntity(findEntity(doc, added.id)!);
+  copy.data.type = 'car';
+  assert.notEqual(findEntity(doc, added.id)?.data.type, 'car');
 });
 
 group('Структура проекта');
