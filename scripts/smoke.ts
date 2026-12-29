@@ -31,6 +31,7 @@ import { MOTIONS } from '../src/game/character/motions';
 import { BI, Pose, Rig } from '../src/game/character/Rig';
 import { applyCrawl, CLIPS, type ClipName, posePerch, poseSeated, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
+import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFromEuler, quatRotate, vec3, vec3Length } from '../src/engine';
 
 
 let failed = 0;
@@ -978,6 +979,177 @@ await (async () => {
 })();
 
 // ───────────────────────────── файлы ─────────────────────────────
+group('Ядро движка (src/engine)');
+
+test('сущности образуют иерархию и считают мировые координаты', () => {
+  const scene = new Scene('test');
+  const parent = scene.spawn('parent', 10, 0, 0);
+  const child = scene.spawn('child', 1, 0, 0, parent);
+  assert.equal(parent.children.length, 1);
+  assert.equal(child.parent, parent);
+  assert.deepEqual(child.transform.worldPosition(), { x: 11, y: 0, z: 0 });
+
+  parent.transform.rotation = { x: 0, y: Math.PI / 2, z: 0 };
+  const rotated = child.transform.worldPosition();
+  assert.ok(Math.abs(rotated.x - 10) < 1e-9 && Math.abs(rotated.z + 1) < 1e-9, JSON.stringify(rotated));
+
+  parent.transform.scale = { x: 2, y: 2, z: 2 };
+  parent.transform.rotation = { x: 0, y: 0, z: 0 };
+  assert.ok(Math.abs(child.transform.worldPosition().x - 12) < 1e-9);
+
+  assert.throws(() => parent.setParent(child), /Циклическая/);
+  assert.throws(() => parent.setParent(parent), /самой себе/);
+
+  scene.remove(parent);
+  assert.equal(scene.entities.length, 0, 'потомки должны удаляться вместе с родителем');
+});
+
+test('компоненты прикрепляются, заменяются и снимаются с вызовом хуков', () => {
+  class Health extends Component {
+    events: string[] = [];
+    hp: number;
+    constructor(hp = 100) { super(); this.hp = hp; }
+    onAttach(e: Entity) { this.events.push('attach:' + e.name); }
+    onDetach(e: Entity) { this.events.push('detach:' + e.name); }
+  }
+  const scene = new Scene();
+  const e = scene.spawn('hero');
+  const a = e.add(new Health(50));
+  assert.equal(e.get(Health), a);
+  assert.equal(e.require(Health).hp, 50);
+  assert.ok(e.has(Health));
+  assert.deepEqual(a.events, ['attach:hero']);
+
+  const b = e.add(new Health(80));
+  assert.equal(e.get(Health), b, 'новый компонент должен заменить старый');
+  assert.deepEqual(a.events, ['attach:hero', 'detach:hero']);
+  assert.equal(e.remove(Health), true);
+  assert.deepEqual(b.events, ['attach:hero', 'detach:hero']);
+  assert.equal(e.remove(Health), false);
+  assert.throws(() => e.require(Health), /нет компонента/);
+});
+
+test('системы выполняются по приоритету, отключаются и получают хуки', () => {
+  class Log extends System {
+    log: string[] = [];
+    private name: string;
+    constructor(name: string, priority: number) { super(priority); this.name = name; }
+    onInit() { this.log.push('init:' + this.name); }
+    onUpdate() { this.log.push(this.name); }
+    onDestroy() { this.log.push('destroy:' + this.name); }
+  }
+  const engine = new Engine(new Scene(), { fixedStep: 0.02 });
+  const late = new Log('late', 10);
+  const early = new Log('early', -5);
+  engine.addSystem(late);
+  engine.addSystem(early);
+  engine.advance(0.02);
+  assert.deepEqual(early.log, ['init:early', 'early']);
+  assert.deepEqual(late.log, ['init:late', 'late']);
+  assert.deepEqual(engine.systems.map((s) => s.priority), [-5, 10]);
+
+  early.enabled = false;
+  engine.advance(0.02);
+  assert.equal(early.log.length, 2, 'отключённая система не должна обновляться');
+  assert.equal(late.log.length, 3);
+
+  engine.removeSystem(late);
+  assert.equal(late.log.at(-1), 'destroy:late');
+  assert.equal(engine.getSystem(Log), early);
+});
+
+test('фиксированный шаг режет время на подшаги и не копит долг', () => {
+  let ticks = 0;
+  class Counter extends System {
+    onUpdate() { ticks++; }
+  }
+  const engine = new Engine(new Scene(), { fixedStep: 0.02, maxSubSteps: 3, maxFrameTime: 0.25 });
+  engine.addSystem(new Counter());
+  assert.equal(engine.advance(0.05), 2);
+  assert.ok(Math.abs(engine.time - 0.04) < 1e-9);
+  assert.equal(engine.advance(0.015), 1);
+  assert.ok(Math.abs(engine.time - 0.06) < 1e-9);
+  assert.equal(engine.advance(1), 3, 'шаг ограничен maxSubSteps');
+  assert.equal(ticks, 6);
+
+  let frames = 0;
+  engine.events.on('engine:tick', () => frames++);
+  engine.step(0.02);
+  assert.equal(engine.frame, 1);
+  assert.equal(frames, 1);
+  engine.step(0.001);
+  assert.equal(frames, 1, 'слишком короткий кадр не даёт шага');
+  assert.equal(engine.advance(0), 0);
+  assert.equal(engine.advance(Number.NaN), 0);
+});
+
+test('запуск и остановка цикла в Node (без requestAnimationFrame)', async () => {
+  class Counter extends System {
+    n = 0;
+    onUpdate() { this.n++; }
+  }
+  const engine = new Engine(new Scene(), { fixedStep: 0.01 });
+  const counter = engine.addSystem(new Counter());
+  let started = 0, stopped = 0;
+  engine.events.on('engine:start', () => started++);
+  engine.events.on('engine:stop', () => stopped++);
+  engine.start();
+  assert.equal(engine.running, true);
+  await new Promise((r) => setTimeout(r, 80));
+  engine.stop();
+  assert.equal(engine.running, false);
+  assert.equal(started, 1);
+  assert.equal(stopped, 1);
+  assert.ok(counter.n > 0, 'цикл не сделал ни одного шага');
+  engine.dispose();
+});
+
+test('ошибка системы доходит до шины событий', () => {
+  class Broken extends System {
+    onUpdate() { throw new Error('бум'); }
+  }
+  const engine = new Engine(new Scene(), { fixedStep: 0.01 });
+  engine.addSystem(new Broken());
+  const errors: string[] = [];
+  engine.events.on('engine:error', ({ error }) => errors.push(error.message));
+  assert.throws(() => engine.advance(0.01), /бум/);
+  assert.deepEqual(errors, ['бум']);
+});
+
+test('шина событий: on, once, off и подсчёт подписчиков', () => {
+  const bus = new EngineBus<{ ping: number }>();
+  const seen: number[] = [];
+  const off = bus.on('ping', (n) => seen.push(n));
+  bus.once('ping', (n) => seen.push(n * 10));
+  assert.equal(bus.listenerCount('ping'), 2);
+  bus.emit('ping', 1);
+  bus.emit('ping', 2);
+  off();
+  bus.emit('ping', 3);
+  assert.deepEqual(seen, [1, 10, 2], 'once срабатывает один раз, off снимает подписку');
+  assert.equal(bus.listenerCount(), 0);
+  bus.on('ping', () => {});
+  bus.clear();
+  assert.equal(bus.listenerCount(), 0);
+});
+
+test('кватернионы и клонирование сцены', () => {
+  const q = quatFromEuler({ x: 0, y: Math.PI / 2, z: 0 });
+  const v = quatRotate(q, { x: 1, y: 0, z: 0 });
+  assert.ok(Math.abs(v.x) < 1e-9 && Math.abs(v.z + 1) < 1e-9);
+  assert.ok(Math.abs(vec3Length(vec3(3, 4, 0)) - 5) < 1e-9);
+
+  const scene = new Scene();
+  const root = scene.spawn('root', 1, 2, 3);
+  scene.spawn('child', 4, 5, 6, root);
+  const copy = scene.clone(root);
+  assert.notEqual(copy, root);
+  assert.equal(copy.children.length, 1);
+  assert.equal(copy.children[0].name, 'child');
+  assert.deepEqual(copy.transform.position, { x: 1, y: 2, z: 3 });
+  assert.equal(scene.entities.length, 4);
+});
+
 group('Структура проекта');
 
 test('офлайн-кэш на месте: service worker и его копирование в docs', () => {

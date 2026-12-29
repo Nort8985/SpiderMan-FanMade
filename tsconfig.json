@@ -18,7 +18,9 @@
     /* Path mapping */
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@engine": ["src/engine/index.ts"],
+      "@engine/*": ["src/engine/*"]
     },
 
     /* Linting */
