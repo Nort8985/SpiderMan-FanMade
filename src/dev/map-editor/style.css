@@ -98,6 +98,7 @@ dialog textarea{height:46vh;margin-top:6px}
 .bottom{display:flex;align-items:center;gap:8px;margin-top:12px}.bottom .spacer{flex:1}
 .panel-btn{display:none}
 @media(max-width:1050px){
+  #playBtn,#publishBtn{min-height:30px;padding:4px 8px;font-size:12px}
   main{grid-template-columns:1fr;position:relative}
   aside{position:absolute;top:0;bottom:0;width:min(300px,86vw);z-index:6;transition:transform .18s ease;box-shadow:0 0 30px #000a}
   aside.left{left:0;transform:translateX(-105%)}aside.right{right:0;transform:translateX(105%)}
@@ -113,3 +114,5 @@ dialog textarea{height:46vh;margin-top:6px}
   #hint{display:none}
   .add-grid{grid-template-columns:1fr 1fr}
 }
+
+#pubStatus{margin:10px 0 0;font-size:13px;min-height:1.2em}#pubStatus.ok{color:#8fd38a}#pubStatus.err{color:#ff9a8a}#pubInfo b{color:var(--text)}#pubDialog .field{grid-template-columns:104px 1fr}#playBtn{color:#8fd38a;border-color:#3d5a42}#publishBtn{color:#8fb4ff;border-color:#3d4a66}

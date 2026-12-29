@@ -18,6 +18,8 @@
     <button id="newBtn" title="Новая пустая карта" data-icon="plus">Новая</button>
     <button id="openBtn" title="Открыть файл карты" data-icon="import">Открыть</button>
     <button id="exportBtn" title="Показать JSON карты" data-icon="copy">JSON</button>
+    <button id="playBtn" title="Открыть игру с текущей картой (черновик редактора)">Играть</button>
+    <button id="publishBtn" title="Отправить карту в main на GitHub">В main</button>
     <button id="saveBtn" class="primary" title="Скачать карту файлом (Ctrl+S)" data-icon="save">Сохранить</button>
   </header>
   <main>
@@ -65,6 +67,16 @@
       <button id="apply" title="Разобрать JSON из поля и заменить им карту">Загрузить текст</button>
       <button id="confirm" class="primary"></button>
     </div>
+  </dialog>
+  <dialog id="pubDialog">
+    <div class="heading"><h1>Отправить карту в main</h1><button id="pubClose" title="Закрыть" data-icon="close"></button></div>
+    <p id="pubInfo">Карта уйдёт одним коммитом в <b>public/meridian.map.json</b> ветки <b>main</b> репозитория <b>Nort8985/SpiderMan-FanMade</b>. После этого GitHub Pages сам пересоберёт игру.</p>
+    <p id="pubDiff" class="muted"></p>
+    <label class="field"><span>Токен GitHub</span><input id="pubToken" type="password" autocomplete="off" placeholder="github_pat_… или ghp_…"></label>
+    <label class="field"><span>Комментарий</span><input id="pubMessage" value="Карта из редактора" maxlength="120"></label>
+    <label class="field"><span>Запомнить</span><input id="pubRemember" type="checkbox" checked style="justify-self:start;width:18px;height:18px;min-height:0"></label>
+    <p id="pubStatus" role="status"></p>
+    <div class="bottom"><span class="spacer"></span><button id="pubCancel">Отмена</button><button id="pubGo" class="primary">Опубликовать</button></div>
   </dialog>
   <script type="module" src="/src/dev/map-editor/main.ts"></script>
 </body>

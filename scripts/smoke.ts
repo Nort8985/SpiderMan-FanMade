@@ -34,6 +34,7 @@ import { attackRotation, poseStride, sampleAction } from '../src/game/character/
 import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFromEuler, quatRotate, vec3, vec3Length } from '../src/engine';
 import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT, MapHistory, MapIndex, addWithPatch, removeWithPatch, duplicateWithPatch, updateWithPatch, applyPatch, defaultEntity, mutateEntity, KIND_PREFIX, KIND_LAYER, cloneEntity } from '../src/engine/map';
 import { visualOf, outlineOf, propBox, syncDerivedData, KIND_ORDER, KIND_LABEL, KIND_DOT, DEFAULT_HIDDEN, MARKER_KINDS } from '../src/dev/map-editor/visual';
+import { blobSha, DEFAULT_PUBLISH, publishMap, toBase64 } from '../src/dev/map-editor/publish';
 
 
 let failed = 0;
@@ -1162,12 +1163,129 @@ test('загрузчик карты: файл, откат и явные режи
     // Прямая загрузка: битый JSON и 404 дают причину.
     assert.ok((await fetchMapDoc('bad.map.json')).error);
     assert.ok((await fetchMapDoc('404.map.json')).error);
+
+    // Черновик редактора (?map=draft) читается из IndexedDB; в Node её нет — внятная ошибка.
+    const { readMapDraft, MAP_DRAFT_DB, MAP_DRAFT_KEY } = await import('../src/game/world/MapLoader');
+    assert.equal(MAP_DRAFT_DB, 'spider-map-editor');
+    assert.equal(MAP_DRAFT_KEY, 'draft');
+    const noDraft = await readMapDraft();
+    assert.equal(noDraft.doc, null);
+    assert.ok(noDraft.error, 'без IndexedDB должна быть причина');
+    // Без fallback=file явный ?map=draft с пустым черновиком — ошибка, а не тихий откат.
+    await assert.rejects(() => loadGameMap(defaultSettings(false), false, new URLSearchParams('map=draft')), /черновик карты/);
+    // С fallback=file — карта из файла и причина в fallback (кнопка «Играть» не ломается).
+    const soft = await loadGameMap(defaultSettings(false), false, new URLSearchParams('map=draft&fallback=file'));
+    assert.equal(soft?.origin, 'file');
+    assert.ok(soft?.doc && soft.doc.entities.length === doc.entities.length);
+    assert.ok(soft?.fallback, 'причина отката должна сохраниться');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+group('Публикация карты в main (src/dev/map-editor/publish.ts)');
+
+test('публикация карты в main: хэш блоба, base64, пробный режим, коммит и ошибки GitHub', async () => {
+  // SHA-1 git-блоба для пустого файла — эталон из документации git.
+  assert.equal(await blobSha(''), 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
+  assert.equal(await blobSha('привет'), await blobSha('привет'));
+  assert.notEqual(await blobSha('a'), await blobSha('b'));
+  // Base64 от UTF-8 (в том числе кириллицы и больших строк).
+  assert.equal(toBase64('привет'), Buffer.from('привет', 'utf8').toString('base64'));
+  const big = 'Ж'.repeat(20000);
+  assert.equal(toBase64(big), Buffer.from(big, 'utf8').toString('base64'));
+
+  const calls: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
+  let remoteSha: string | null = null;
+  let putStatus = 201;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    calls.push({ url: String(url), method, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+    if (method === 'GET') {
+      if (remoteSha === null) return { ok: false, status: 404, text: async () => '' } as Response;
+      return { ok: true, status: 200, json: async () => ({ sha: remoteSha }) } as Response;
+    }
+    if (putStatus !== 201) return { ok: false, status: putStatus, text: async () => 'ошибка' } as Response;
+    return { ok: true, status: 201, json: async () => ({ commit: { sha: 'abc1234def5678' } }) } as Response;
+  }) as typeof fetch;
+  const cfg = { ...DEFAULT_PUBLISH };
+  const token = 'github_pat_1234567890_abcdefghijklmnop';
+  const text = serializeMap(exportCityPlan(new CityPlan()), { compact: true });
+  try {
+    // Без токена и с пустой картой — понятный отказ, без сети.
+    const noToken = await publishMap(text, cfg, '', 'msg');
+    assert.equal(noToken.ok, false);
+    assert.match(noToken.message, /токен/i);
+    const empty = await publishMap('   ', cfg, token, 'msg');
+    assert.equal(empty.ok, false);
+    assert.equal(calls.length, 0);
+
+    // Новый файл: GET → 404, PUT с base64 и без sha.
+    const created = await publishMap(text, cfg, token, 'Карта из редактора');
+    assert.equal(created.ok, true);
+    assert.equal(created.commit, 'abc1234def5678');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].method, 'GET');
+    assert.ok(calls[0].url.includes('/repos/Nort8985/SpiderMan-FanMade/contents/public%2Fmeridian.map.json?ref=main'));
+    assert.equal(calls[0].headers.Authorization, 'Bearer ' + token);
+    assert.equal(calls[1].method, 'PUT');
+    const body = JSON.parse(calls[1].body ?? '{}') as { message: string; content: string; branch: string; sha?: string };
+    assert.equal(body.message, 'Карта из редактора');
+    assert.equal(body.branch, 'main');
+    assert.equal(body.sha, undefined, 'для нового файла sha не передаётся');
+    assert.equal(Buffer.from(body.content, 'base64').toString('utf8'), text, 'содержимое должно совпасть байт в байт');
+
+    // Файл уже такой же — коммит не нужен.
+    calls.length = 0;
+    remoteSha = await blobSha(text);
+    const same = await publishMap(text, cfg, token, 'msg');
+    assert.equal(same.ok, true);
+    assert.equal(same.unchanged, true);
+    assert.equal(calls.length, 1, 'при совпадении PUT не отправляется');
+
+    // Файл другой — PUT с sha текущего блоба.
+    calls.length = 0;
+    remoteSha = 'deadbeef';
+    const updated = await publishMap(text, cfg, token, 'msg');
+    assert.equal(updated.ok, true);
+    assert.equal(JSON.parse(calls[1].body ?? '{}').sha, 'deadbeef');
+
+    // Пробный режим: только чтение, без PUT.
+    calls.length = 0;
+    remoteSha = null;
+    const dry = await publishMap(text, { ...cfg, dryRun: true }, token, 'msg');
+    assert.equal(dry.ok, true);
+    assert.equal(calls.length, 1);
+    assert.match(dry.message, /Пробный режим/);
+
+    // Ошибки GitHub переводятся в понятные сообщения.
+    calls.length = 0;
+    remoteSha = null;
+    putStatus = 401;
+    const bad = await publishMap(text, cfg, token, 'msg');
+    assert.equal(bad.ok, false);
+    assert.match(bad.message, /401/);
+    putStatus = 403;
+    assert.match((await publishMap(text, cfg, token, 'msg')).message, /403/);
+    putStatus = 409;
+    assert.match((await publishMap(text, cfg, token, 'msg')).message, /409/);
+    putStatus = 500;
+    assert.match((await publishMap(text, cfg, token, 'msg')).message, /500/);
+
+    // Опасный адрес репозитория отклоняется до запроса.
+    calls.length = 0;
+    putStatus = 201;
+    const evil = await publishMap(text, { ...cfg, owner: 'evil.com/x?', repo: 'r' }, token, 'msg');
+    assert.equal(evil.ok, false);
+    assert.equal(calls.length, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
 group('Ядро движка (src/engine)');
+
 
 test('сущности образуют иерархию и считают мировые координаты', () => {
   const scene = new Scene('test');

@@ -135,6 +135,7 @@ export class Game {
     await new Promise((r) => setTimeout(r, 0));
     const g = new Game({ canvas, touch, save, settings, preset, auto, pipe, plan, phys, world, profile, map: doc });
     g.mapFallback = map.fallback ?? null;
+    g.mapOrigin = map.origin;
     await Promise.all(SUITS.map(async ({ id }) => {
       try {
         await g.hero.loadSuit(id);
@@ -779,6 +780,9 @@ export class Game {
   readonly map: MapDoc | null;
   /** Причина, по которой карта из файла не загрузилась (для диагностики). */
   mapFallback: string | null = null;
+
+  /** Откуда взята карта: файл, черновик редактора или процедурная генерация. */
+  mapOrigin: 'file' | 'procedural' | 'draft' = 'procedural';
 
   /** Замер FPS. Разрешение и пресет здесь не меняются: их задаёт пользователь. */
   private adapt(raw: number) {

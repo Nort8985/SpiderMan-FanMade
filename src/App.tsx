@@ -30,7 +30,14 @@ export default function App() {
     });
     boot.then((g) => live && setGame(g)).catch((e: unknown) => {
       console.error(e);
-      ui.set({ screen: 'error', error: e instanceof Error && /WebGL/.test(e.message) ? 'Для игры нужен браузер с поддержкой WebGL 2.0. Обновите браузер или включите аппаратное ускорение.' : 'Не удалось запустить игру. Попробуйте перезагрузить страницу.' });
+      const raw = e instanceof Error ? e.message : '';
+      ui.set({
+        screen: 'error',
+        error: /WebGL/.test(raw) ? 'Для игры нужен браузер с поддержкой WebGL 2.0. Обновите браузер или включите аппаратное ускорение.'
+          : /черновик карты/i.test(raw) ? raw + '. Откройте игру с картой из файла (без ?map=draft) или снова сохраните карту в редакторе.'
+          : /Не удалось загрузить карту/i.test(raw) ? raw
+          : 'Не удалось запустить игру. Попробуйте перезагрузить страницу.',
+      });
     });
     return () => {
       live = false;

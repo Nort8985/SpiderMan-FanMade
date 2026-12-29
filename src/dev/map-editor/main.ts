@@ -5,6 +5,7 @@ import {
 import { createEditor, ADD_LABEL, ADDABLE_KINDS } from './editor';
 import { createStage, type GizmoMode } from './stage';
 import { clearDraft, loadDraft, saveDraft } from './draft';
+import { DEFAULT_PUBLISH, publishMap } from './publish';
 import { DEFAULT_HIDDEN, KIND_DOT, KIND_LABEL, KIND_ORDER, syncDerivedData } from './visual';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,6 +31,8 @@ const treeEl = $('tree');
 const searchEl = input('search');
 const inspectorEl = $('inspector');
 const modal = $<HTMLDialogElement>('modal');
+const pubDialog = $<HTMLDialogElement>('pubDialog');
+const TOKEN_KEY = 'spider-map-editor.github-token';
 
 let doc: MapDoc = createEmptyDoc();
 let index = new MapIndex(doc);
@@ -452,6 +455,74 @@ window.addEventListener('keydown', (ev) => {
 
 window.addEventListener('beforeunload', () => {
   if (dirty && !draftFailed) void saveDraftNow();
+});
+
+// ── Играть текущей картой и публикация в main ──
+/** Ссылка на игру рядом с редактором: index.html в той же папке (dev и build/map). */
+function gameUrl(): string {
+  return new URL('./index.html?map=draft&fallback=file', location.href).href;
+}
+
+btn('playBtn').addEventListener('click', async (ev) => {
+  // Сначала дожидаемся записи черновика, иначе игра возьмёт старую версию карты.
+  window.clearTimeout(draftTimer);
+  const text = serializeMap(doc, { compact: true });
+  const ok = await saveDraft({ text, base: baseName, savedAt: Date.now() });
+  if (!ok) { setStatus('Не удалось сохранить черновик для игры', true); return; }
+  // После ручного сохранения черновика сообщение «Есть несохранённые изменения» больше не врёт.
+  setStatus(`Черновик для игры сохранён · ${new Date().toLocaleTimeString('ru-RU')}`, true);
+  // Ctrl/⌘+клик открывает игру в текущей вкладке (удобно на телефоне), обычный клик — в новой.
+  if (ev.ctrlKey || ev.metaKey) location.href = gameUrl();
+  else window.open(gameUrl(), '_blank', 'noopener');
+});
+
+function openPublish(): void {
+  if (!validateNow()) return;
+  const s = summarize(doc);
+  $('pubDiff').textContent = `В карте ${s.total.toLocaleString('ru-RU')} объектов (${Object.entries(s.byKind).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${KIND_LABEL[k as MapKind] ?? k}: ${n}`).join(', ')}…). Файл: ${(new Blob([serializeMap(doc, { compact: true })]).size / 1048576).toFixed(2)} МБ.`;
+  $('pubGo').textContent = 'Опубликовать';
+  const token = $<HTMLInputElement>('pubToken');
+  try { token.value = localStorage.getItem(TOKEN_KEY) ?? ''; } catch { /* хранилище недоступно */ }
+  $('pubStatus').textContent = '';
+  $('pubStatus').className = '';
+  btn('pubGo').disabled = false;
+  pubDialog.showModal();
+}
+
+btn('publishBtn').addEventListener('click', openPublish);
+$('pubClose').addEventListener('click', () => pubDialog.close());
+$('pubCancel').addEventListener('click', () => pubDialog.close());
+pubDialog.addEventListener('click', (ev) => { if (ev.target === pubDialog) pubDialog.close(); });
+
+$('pubGo').addEventListener('click', async () => {
+  const token = $<HTMLInputElement>('pubToken').value.trim();
+  const message = $<HTMLInputElement>('pubMessage').value.trim() || 'Карта из редактора';
+  const remember = $<HTMLInputElement>('pubRemember').checked;
+  const status = $('pubStatus');
+  const go = btn('pubGo');
+  if (!token) { status.className = 'err'; status.textContent = 'Введите токен GitHub (fine-grained, Contents: read/write на этот репозиторий). Токен хранится только в этом браузере.'; $<HTMLInputElement>('pubToken').focus(); return; }
+  go.disabled = true;
+  status.className = '';
+  status.textContent = 'Отправляем карту в main…';
+  try {
+    if (remember) { try { localStorage.setItem(TOKEN_KEY, token); } catch { /* не запоминается */ } }
+    else { try { localStorage.removeItem(TOKEN_KEY); } catch { /* ок */ } }
+    const text = serializeMap(doc, { compact: true });
+    const res = await publishMap(text, DEFAULT_PUBLISH, token, message);
+    status.className = res.ok ? 'ok' : 'err';
+    status.textContent = res.message;
+    if (res.ok) {
+      dirty = false;
+      renderStatus();
+      if (res.commit) {
+        // Ссылка на коммит в GitHub — чтобы сразу увидеть, что ушло в main.
+        status.insertAdjacentHTML('beforeend', ` <a href="https://github.com/${DEFAULT_PUBLISH.owner}/${DEFAULT_PUBLISH.repo}/commit/${res.commit}" target="_blank" rel="noopener" style="color:#8fb4ff">открыть коммит</a>`);
+      }
+      setTimeout(() => { if (pubDialog.open && res.ok) pubDialog.close(); }, res.unchanged ? 900 : 1800);
+    }
+  } finally {
+    go.disabled = false;
+  }
 });
 
 // ── Запуск ──
