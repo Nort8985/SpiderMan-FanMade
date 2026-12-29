@@ -32,6 +32,7 @@ import { BI, Pose, Rig } from '../src/game/character/Rig';
 import { applyCrawl, CLIPS, type ClipName, posePerch, poseSeated, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
 import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFromEuler, quatRotate, vec3, vec3Length } from '../src/engine';
+import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT } from '../src/engine/map';
 
 
 let failed = 0;
@@ -979,6 +980,104 @@ await (async () => {
 })();
 
 // ───────────────────────────── файлы ─────────────────────────────
+group('Формат карты (src/engine/map)');
+
+test('документ карты: создание, добавление, поиск, удаление и уникальные id', () => {
+  const doc = createEmptyDoc({ name: 'Тестовая карта' });
+  assert.equal(doc.format, MAP_FORMAT);
+  assert.equal(doc.version, 1);
+  assert.equal(doc.entities.length, 0);
+  const e = addEntity(doc, makeEntity('building-1', 'Дом', 'building', { position: { x: 1, y: 2, z: 3 } }, { style: 3 }));
+  assert.equal(e.kind, 'building');
+  assert.equal(findEntity(doc, 'building-1')?.name, 'Дом');
+  assert.throws(() => addEntity(doc, makeEntity('building-1', 'Дубль', 'building')), /уже есть/);
+  assert.equal(nextId(doc, 'building'), 'building-2');
+  assert.equal(entitiesOfKind(doc, 'building').length, 1);
+  const changed = makeEntity('building-1', 'Дом перестроен', 'building');
+  upsertEntity(doc, changed);
+  assert.equal(findEntity(doc, 'building-1')?.name, 'Дом перестроен');
+  assert.equal(removeEntity(doc, 'building-1'), true);
+  assert.equal(removeEntity(doc, 'building-1'), false);
+  assert.equal(doc.entities.length, 0);
+});
+
+test('сериализация и разбор: обычный и компактный формат дают одинаковую карту', () => {
+  const doc = createEmptyDoc({ name: 'Круговорот' });
+  addEntity(doc, makeEntity('b-1', 'Башня', 'building', { position: { x: 10.123456, y: 20, z: -30.5 }, rotation: { x: 0, y: 0.5, z: 0 }, scale: { x: 3, y: 4, z: 5 } }, { style: 2, tint: '#fff' }));
+  addEntity(doc, makeEntity('p-1', 'Фонарь', 'prop', { position: { x: -1, y: 0, z: 2 } }, { type: 'lamp' }));
+  const pretty = serializeMap(doc, { pretty: true });
+  const compact = serializeMap(doc, { compact: true });
+  assert.ok(pretty.includes(String.fromCharCode(10)), 'обычный формат должен быть с отступами');
+  assert.ok(!compact.includes(String.fromCharCode(10)), 'компактный формат — в одну строку');
+  const a = parseMap(pretty), b = parseMap(compact);
+  assert.deepEqual(a, b);
+  assert.equal(a.entities[0].transform.position.x, 10.1235, 'числа должны округляться до 4 знаков');
+  assert.equal(serializeMap(parseMap(compact), { compact: true }), compact, 'компактный формат должен быть идемпотентным');
+  assert.ok(mapByteLength(doc, { compact: true }) < mapByteLength(doc, { pretty: true }));
+});
+
+test('проверка карты находит ошибки, а разбор отклоняет мусор', () => {
+  const doc = createEmptyDoc({ name: 'Ошибки' });
+  addEntity(doc, makeEntity('a', 'A', 'building'));
+  addEntity(doc, makeEntity('b', 'B', 'prop'));
+  assert.equal(validateMap(doc).ok, true);
+
+  const bad = JSON.parse(JSON.stringify(doc));
+  bad.format = 'Неизвестно';
+  assert.equal(validateMap(bad).ok, false);
+  assert.throws(() => parseMap('не json'), /корректным JSON/);
+  assert.throws(() => parseMap(''), /Пустой/);
+
+  const dup = JSON.parse(JSON.stringify(doc));
+  dup.entities[1].id = 'a';
+  assert.equal(validateMap(dup).ok, false);
+  assert.throws(() => parseMap(JSON.stringify(dup)), /Повторяющийся/);
+
+  const noName = JSON.parse(JSON.stringify(doc));
+  noName.metadata.name = '';
+  assert.equal(validateMap(noName).ok, false);
+
+  const nan = JSON.parse(JSON.stringify(doc));
+  nan.entities[0].transform.position.x = Number.NaN;
+  assert.equal(validateMap(nan).ok, false);
+
+  const broken = JSON.parse(JSON.stringify(doc));
+  broken.entities[0].data = 'строка';
+  assert.equal(validateMap(broken).ok, false);
+});
+
+test('экспорт процедурного города: все объекты плана на месте и карта проходит круговорот', () => {
+  const plan = new CityPlan();
+  const doc = exportCityPlan(plan);
+  assert.equal(doc.format, MAP_FORMAT);
+  assert.ok(doc.metadata.world, 'нет настроек мира');
+  const summary = summarize(doc);
+  assert.equal(summary.byKind.building, plan.volumes.length);
+  assert.equal(summary.byKind.prop, plan.props.length);
+  assert.equal(summary.byKind.sign, plan.signs.length);
+  assert.equal(summary.byKind.roof, plan.roofs.length);
+  assert.equal(summary.byKind.patch, plan.patches.length);
+  assert.equal(summary.byKind.bridge, plan.bridges.length);
+  assert.equal(summary.byKind.perch, plan.perches.length);
+  assert.equal(summary.byKind.entity, plan.boxes.length);
+  assert.equal(summary.byKind.block, plan.blocks.length);
+  assert.equal(summary.byKind.road, plan.roadsX.length + plan.roadsZ.length);
+  assert.equal(validateMap(doc).ok, true, 'экспортированная карта невалидна');
+
+  // Центр объёма здания в трансформе совпадает с планом.
+  const first = plan.volumes[0];
+  const entity = doc.entities.find((e) => e.kind === 'building')!;
+  assert.ok(Math.abs(entity.transform.position.x - first.x) < 1e-6);
+  assert.ok(Math.abs(entity.transform.position.y - (first.y + first.h / 2)) < 1e-6);
+  assert.ok(Math.abs(entity.transform.scale.y - first.h) < 1e-6);
+
+  const compact = serializeMap(doc, { compact: true });
+  const restored = parseMap(compact);
+  assert.equal(restored.entities.length, doc.entities.length);
+  assert.equal(serializeMap(restored, { compact: true }), compact);
+  assert.equal(serializeMap(exportCityPlan(new CityPlan()), { compact: true }), compact, 'экспорт должен быть детерминированным');
+});
+
 group('Ядро движка (src/engine)');
 
 test('сущности образуют иерархию и считают мировые координаты', () => {
