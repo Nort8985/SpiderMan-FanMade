@@ -1,7 +1,7 @@
 import type { MapDoc, MapEntity, MapKind } from '../../engine/map';
 import {
-  addWithPatch, cloneEntity, defaultEntity, duplicateWithPatch,
-  removeWithPatch, type EntityPatch, type MapHistory, type MapIndex,
+  MapSceneBridge, addWithPatch, cloneDoc, cloneEntity, defaultEntity, duplicateWithPatch,
+  removeWithPatch, replaceDocInPlace, type EntityPatch, type MapHistory, type MapIndex,
 } from '../../engine/map';
 import { syncDerivedData } from './visual';
 
@@ -21,7 +21,15 @@ export interface EditorApi {
   update(id: string, mutate: (e: MapEntity) => void | boolean): void;
   /** Синхронизирует поля инспектора после undo/redo/замены документа. */
   refreshUi(): void;
-  add(kind: MapKind): MapEntity | null;
+  /** Правка метаданных карты (название, описание) с записью в историю. */
+  editMeta(mutate: (meta: MapDoc['metadata']) => void): void;
+  /** Сцена ядра движка, синхронизированная с документом карты. */
+  scene(): MapSceneBridge;
+  /**
+   * Добавляет объект: у земли, рядом с выбранным или на поверхности под курсором
+   * (at — точка сцены, например крыша здания из «привязать к крыше»).
+   */
+  add(kind: MapKind, at?: { x: number; y: number; z: number }): MapEntity | null;
   duplicate(id?: string | null): MapEntity | null;
   remove(id?: string | null): void;
   undo(): void;
@@ -54,9 +62,17 @@ export function createEditor(
   },
   ui: EditorUi,
   onDirty: () => void,
+  bridge: MapSceneBridge = new MapSceneBridge(),
 ): EditorApi {
   let selected: string | null = null;
   let editing: { id: string; before: MapEntity } | null = null;
+  // Сцена движка строится из документа и дальше меняется вместе с ним.
+  bridge.load(doc);
+
+  /** Перестраивает сцену движка после массовых изменений (undo/redo снимка, импорт). */
+  function syncBridge(): void {
+    bridge.reload(doc);
+  }
 
   const entity = (id: string | null): MapEntity | null => {
     if (!id) return null;
@@ -103,6 +119,7 @@ export function createEditor(
       const e = entity(id);
       if (!e) return;
       syncDerivedData(e);
+      bridge.syncFromDoc(id, doc);
       stage.refresh(id);
       if (selected === id) ui.syncTransform(e);
       onDirty();
@@ -117,6 +134,7 @@ export function createEditor(
       const after = cloneEntity(e);
       if (JSON.stringify(before) === JSON.stringify(after)) return;
       record({ id, before, after, index: index.get(id) });
+      bridge.refresh(id, doc);
       ui.renderTree();
       ui.renderInspector();
     },
@@ -137,6 +155,7 @@ export function createEditor(
       const structural = before.name !== after.name || before.kind !== after.kind
         || before.visible !== after.visible || before.layer !== after.layer;
       record({ id, before, after, index: i });
+      bridge.refresh(id, doc);
       if (structural) {
         stage.rebuild(after.kind);
         if (before.kind !== after.kind) stage.rebuild(before.kind);
@@ -148,16 +167,18 @@ export function createEditor(
       if (selected === id) ui.renderInspector();
     },
 
-    add(kind) {
-      // Новый объект ставится рядом с выбранным (на его высоте для маркеров) или в центр обзора.
+    add(kind, surfaceAt) {
+      // Явная точка (крыша/поверхность под курсором) важнее выбранного объекта и центра обзора.
+      // Иначе новый объект ставится рядом с выбранным (на его высоте для маркеров) или в центр обзора.
       const base = stage.placePoint();
       const near = stage.selectedPosition();
       const ground = kind === 'building' || kind === 'road' || kind === 'roof' || kind === 'patch' || kind === 'bridge' || kind === 'prop';
-      const at = near ? { x: near.x + 12, y: ground ? 0 : near.y, z: near.z + 12 } : base;
+      const at = surfaceAt ?? (near ? { x: near.x + 12, y: ground ? 0 : near.y, z: near.z + 12 } : base);
       const e = defaultEntity(kind, doc, at);
       // Не ставить новый объект точно в центр обзора поверх другого: чуть приподнимаем маркеры.
       const patch = addWithPatch(doc, e);
       index.reindexFrom(doc, patch.index);
+      bridge.applyToScene(doc, patch);
       stage.rebuild(kind);
       select(e.id);
       // На почти пустой карте новый объект может оказаться далеко за кадром — наводим камеру.
@@ -173,6 +194,7 @@ export function createEditor(
       const patch = duplicateWithPatch(doc, src);
       if (!patch) return null;
       index.reindexFrom(doc, patch.index);
+      bridge.applyToScene(doc, patch);
       const copy = entity(patch.id);
       if (copy) stage.rebuild(copy.kind);
       select(patch.id);
@@ -190,6 +212,7 @@ export function createEditor(
       const patch = removeWithPatch(doc, target);
       if (!patch) return;
       index.reindexFrom(doc, patch.index);
+      bridge.applyToScene(doc, patch);
       if (selected === target) select(null);
       stage.rebuild(kind);
       afterStructure();
@@ -197,9 +220,11 @@ export function createEditor(
     },
 
     undo() {
+      const before = history.undoCount;
       const patch = history.undo(doc);
-      if (!patch) return;
-      index.rebuild(doc);
+      if (history.undoCount === before) return;
+      if (patch) { index.reindexFrom(doc, patch.index); bridge.applyToScene(doc, patch, true); }
+      else syncBridge();
       if (selected && !entity(selected)) selected = null;
       stage.rebuild();
       stage.select(selected);
@@ -210,9 +235,11 @@ export function createEditor(
     },
 
     redo() {
+      const before = history.undoCount;
       const patch = history.redo(doc);
-      if (!patch) return;
-      index.rebuild(doc);
+      if (history.undoCount === before) return;
+      if (patch) { index.reindexFrom(doc, patch.index); bridge.applyToScene(doc, patch, false); }
+      else syncBridge();
       if (selected && !entity(selected)) selected = null;
       stage.rebuild();
       stage.select(selected);
@@ -222,24 +249,35 @@ export function createEditor(
       ui.renderInspector();
     },
 
-    replaceDoc(next, _label) {
-      doc.format = next.format;
-      doc.version = next.version;
-      doc.metadata = next.metadata;
-      doc.entities = next.entities;
-      if (next.extra !== undefined) doc.extra = next.extra; else delete doc.extra;
-      history.clear();
+    replaceDoc(next, label) {
+      // Снимок «до» и «после» — независимые копии: документ продолжает жить под той же ссылкой.
+      const before = cloneDoc(doc);
+      const after = cloneDoc(next);
+      replaceDocInPlace(doc, after);
+      history.recordSnapshot(before, after, label || 'замена карты');
       editing = null;
       selected = null;
       index.rebuild(doc);
+      bridge.reload(doc);
       stage.select(null);
       stage.rebuild();
       onDirty();
       ui.renderStatus();
       ui.renderTree();
       ui.renderInspector();
-      void _label;
     },
+
+    editMeta(mutate) {
+      const before = cloneDoc(doc);
+      mutate(doc.metadata);
+      const after = cloneDoc(doc);
+      if (JSON.stringify(before.metadata) === JSON.stringify(after.metadata)) return;
+      history.recordSnapshot(before, after, 'метаданные карты');
+      onDirty();
+      ui.renderStatus();
+    },
+
+    scene: () => bridge,
 
     afterHistory() {
       index.rebuild(doc);
@@ -252,6 +290,7 @@ export function createEditor(
     },
 
     refreshUi() {
+      bridge.reload(doc);
       ui.renderTree();
       ui.renderInspector();
       ui.renderStatus();

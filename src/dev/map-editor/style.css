@@ -116,3 +116,17 @@ dialog textarea{height:46vh;margin-top:6px}
 }
 
 #pubStatus{margin:10px 0 0;font-size:13px;min-height:1.2em}#pubStatus.ok{color:#8fd38a}#pubStatus.err{color:#ff9a8a}#pubInfo b{color:var(--text)}#pubDialog .field{grid-template-columns:104px 1fr}#playBtn{color:#8fd38a;border-color:#3d5a42}#publishBtn{color:#8fb4ff;border-color:#3d4a66}
+
+/* Замечания валидации */
+.heading .spacer{flex:1}
+#issuesBtn.has-errors{color:#ff9a8a;border-color:#5a3a36;background:#2e2222}
+#issuesBtn.has-warnings{color:#ffd27a;border-color:#6a5a36;background:#2e2a22}
+.tree .item .warn{font-size:11px;font-weight:700;color:#ffd27a;flex-shrink:0}
+.tree .item .warn.err{color:#ff9a8a}
+.tree .item.has-issue{background:#2a2420}
+.issues{display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto}
+.issue{font-size:12px;line-height:1.4;padding:4px 7px;border-radius:6px;background:#242935;border-left:3px solid #6a5a36;color:#e6d6b0}
+.issue.error{border-left-color:#c85a4a;color:#ffb4a6;background:#2e2222}
+.issue.warning{border-left-color:#c8a04a}
+.issue .link{background:none;border:0;padding:0;min-height:0;color:#8fb4ff;font-size:12px;font-weight:500;text-decoration:underline;cursor:pointer}
+.wide-btn{width:100%;margin-top:8px;min-height:32px;font-size:12px;font-weight:500;color:#c9d2e0}

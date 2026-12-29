@@ -1,5 +1,6 @@
 import { cloneEntity, nextId } from './model';
 import type { MapDoc, MapEntity, MapKind } from './schema';
+import { cloneDoc } from './model';
 import { identityTransform, type TransformData } from './types';
 
 /** Обратимое изменение одной сущности: было/стало и позиция в списке. */
@@ -24,10 +25,15 @@ export function applyPatch(doc: MapDoc, patch: EntityPatch, reverse = false): vo
   }
 }
 
-/** История изменений карты: стек патчей, отмена и повтор. */
+/** Шаг истории: либо правка одной сущности, либо снимок всего документа (импорт, новая карта, метаданные). */
+export type HistoryEntry =
+  | { kind: 'patch'; patch: EntityPatch }
+  | { kind: 'snapshot'; before: MapDoc; after: MapDoc; label: string };
+
+/** История изменений карты: стек патчей и снимков, отмена и повтор. */
 export class MapHistory {
-  private past: EntityPatch[] = [];
-  private future: EntityPatch[] = [];
+  private past: HistoryEntry[] = [];
+  private future: HistoryEntry[] = [];
   readonly limit: number;
 
   constructor(limit = 200) {
@@ -40,31 +46,62 @@ export class MapHistory {
 
   /** Записывает уже применённое изменение. Новое изменение очищает стек повтора. */
   record(patch: EntityPatch): void {
-    this.past.push(patch);
+    this.push({ kind: 'patch', patch });
+  }
+
+  /** Записывает смену всего документа (снимки «до» и «после» должны быть независимыми копиями). */
+  recordSnapshot(before: MapDoc, after: MapDoc, label = 'замена карты'): void {
+    this.push({ kind: 'snapshot', before, after, label });
+  }
+
+  private push(entry: HistoryEntry): void {
+    this.past.push(entry);
     if (this.past.length > this.limit) this.past.shift();
     this.future.length = 0;
   }
 
   undo(doc: MapDoc): EntityPatch | null {
-    const p = this.past.pop();
-    if (!p) return null;
-    applyPatch(doc, p, true);
-    this.future.push(p);
-    return p;
+    return this.apply(doc, 'undo');
   }
 
   redo(doc: MapDoc): EntityPatch | null {
-    const p = this.future.pop();
-    if (!p) return null;
-    applyPatch(doc, p, false);
-    this.past.push(p);
-    return p;
+    return this.apply(doc, 'redo');
+  }
+
+  /** Последний шаг без применения — для подсказки «Отменить: …». */
+  peekUndoLabel(): string | null {
+    const e = this.past[this.past.length - 1];
+    return e ? (e.kind === 'snapshot' ? e.label : 'правка объекта') : null;
+  }
+
+  private apply(doc: MapDoc, dir: 'undo' | 'redo'): EntityPatch | null {
+    const from = dir === 'undo' ? this.past : this.future;
+    const to = dir === 'undo' ? this.future : this.past;
+    const entry = from.pop();
+    if (!entry) return null;
+    to.push(entry);
+    if (entry.kind === 'snapshot') {
+      replaceDocInPlace(doc, dir === 'undo' ? entry.before : entry.after);
+      return null;
+    }
+    applyPatch(doc, entry.patch, dir === 'undo');
+    return entry.patch;
   }
 
   clear(): void {
     this.past.length = 0;
     this.future.length = 0;
   }
+}
+
+/** Заменяет содержимое документа, сохраняя ссылку на него (её держат редактор и сцена). */
+export function replaceDocInPlace(doc: MapDoc, source: MapDoc): void {
+  const copy = cloneDoc(source);
+  doc.format = copy.format;
+  doc.version = copy.version;
+  doc.metadata = copy.metadata;
+  doc.entities = copy.entities;
+  if (copy.extra !== undefined) doc.extra = copy.extra; else delete doc.extra;
 }
 
 /** Префикс id для новых сущностей каждого вида. */

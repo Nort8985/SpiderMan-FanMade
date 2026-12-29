@@ -27,9 +27,10 @@
       <section>
         <div class="heading"><h2>Добавить объект</h2></div>
         <div id="addList" class="add-grid"></div>
+        <button id="roofBtn" class="wide-btn" title="Поставить объект на крышу или поверхность под курсором (или правый клик по кнопке вида)">На крышу / поверхность</button>
       </section>
       <section class="grow">
-        <div class="heading"><h2>Иерархия</h2><button id="showAll" class="quiet" title="Показать все слои">Все слои</button></div>
+        <div class="heading"><h2>Иерархия</h2><span class="spacer"></span><button id="issuesBtn" class="quiet" title="Показать только проблемные объекты" aria-pressed="false" disabled>Замечания</button><button id="showAll" class="quiet" title="Показать все слои">Все слои</button></div>
         <input id="search" type="search" placeholder="Поиск по имени или id…" autocomplete="off">
         <div id="tree" class="tree" role="tree"></div>
       </section>

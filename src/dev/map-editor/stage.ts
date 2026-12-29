@@ -1,7 +1,7 @@
 import {
   AmbientLight, BoxGeometry, Color, DirectionalLight, EdgesGeometry, Euler, GridHelper, Group,
   HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshLambertMaterial,
-  OctahedronGeometry, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
+  OctahedronGeometry, PerspectiveCamera, Plane, PlaneGeometry, Quaternion, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -9,6 +9,15 @@ import type { MapDoc, MapEntity, MapKind } from '../../engine/map';
 import { KIND_ORDER, MARKER_KINDS, outlineOf, visualOf, type Box } from './visual';
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
+
+/** Что нашлось под курсором: точка на поверхности и объект, которому она принадлежит. */
+export interface SurfaceHit {
+  point: { x: number; y: number; z: number };
+  /** Id объекта, на который попал курсор (если это объект карты). */
+  id: string | null;
+  /** Вид объекта: 'building' — крыша здания, 'ground' — земля. */
+  surface: 'building' | 'roof' | 'ground' | 'prop' | 'other';
+}
 
 export interface StageHandlers {
   /** Выбор сущности кликом (null — клик по пустому месту). */
@@ -37,6 +46,11 @@ export interface StageApi {
   placePoint(): { x: number; y: number; z: number };
   /** Позиция выбранной сущности — рядом с ней ставится новый объект. */
   selectedPosition(): { x: number; y: number; z: number } | null;
+  /**
+   * Ищет поверхность под точкой экрана (клиентские координаты): крышу здания,
+   * покрытие или землю. Нужно для «привязать к крыше» при добавлении объекта.
+   */
+  surfaceAt(clientX: number, clientY: number): SurfaceHit | null;
   dispose(): void;
 }
 
@@ -343,6 +357,49 @@ export function createStage(canvas: HTMLCanvasElement, doc: MapDoc, handlers: St
     },
     placePoint() {
       return { x: orbit.target.x, y: 0, z: orbit.target.z };
+    },
+    surfaceAt(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const pickables: InstancedMesh[] = [];
+      for (const kind of KIND_ORDER) {
+        const rec = kindMeshes.get(kind);
+        if (rec) pickables.push(rec.mesh);
+      }
+      const hits = ray.intersectObjects(pickables, false);
+      for (const hit of hits) {
+        if (hit.instanceId === undefined) continue;
+        let kind: MapKind | null = null;
+        let id: string | null = null;
+        for (const [k, rec] of kindMeshes) {
+          if (rec.mesh === hit.object) { kind = k; id = rec.ids[hit.instanceId] ?? null; break; }
+        }
+        if (!kind) continue;
+        // Маркеры и плоские покрытия не годятся как «крыша» — ищем поверхность ниже.
+        if (MARKER_KINDS.has(kind) || kind === 'block' || kind === 'road') continue;
+        const p = hit.point;
+        if (kind === 'building') {
+          // Верхняя грань здания — крыша; боковая — считаем обычной поверхностью здания.
+          const e = doc.entities.find((x) => x.id === id);
+          const top = e ? e.transform.position.y + Math.abs(e.transform.scale.y) / 2 : p.y;
+          const onTop = hit.face ? hit.face.normal.y > 0.5 : Math.abs(p.y - top) < 0.05;
+          if (onTop) return { point: { x: p.x, y: top, z: p.z }, id, surface: 'building' };
+          continue;
+        }
+        if (kind === 'roof') return { point: { x: p.x, y: p.y, z: p.z }, id, surface: 'roof' };
+        if (kind === 'patch') return { point: { x: p.x, y: p.y, z: p.z }, id, surface: 'ground' };
+        if (kind === 'prop') return { point: { x: p.x, y: p.y, z: p.z }, id, surface: 'prop' };
+        return { point: { x: p.x, y: p.y, z: p.z }, id, surface: 'other' };
+      }
+      // Ничего не попалось — пересечение с плоскостью земли y=0.
+      const plane = new Plane(new Vector3(0, 1, 0), 0);
+      const point = new Vector3();
+      if (ray.ray.intersectPlane(plane, point)) {
+        return { point: { x: point.x, y: 0, z: point.z }, id: null, surface: 'ground' };
+      }
+      return null;
     },
     dispose() {
       cancelAnimationFrame(raf);

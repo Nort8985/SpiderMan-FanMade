@@ -32,7 +32,10 @@ import { BI, Pose, Rig } from '../src/game/character/Rig';
 import { applyCrawl, CLIPS, type ClipName, posePerch, poseSeated, poseSwing } from '../src/game/character/Poses';
 import { attackRotation, poseStride, sampleAction } from '../src/game/character/HeroMotion';
 import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFromEuler, quatRotate, vec3, vec3Length } from '../src/engine';
-import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT, MapHistory, MapIndex, addWithPatch, removeWithPatch, duplicateWithPatch, updateWithPatch, applyPatch, defaultEntity, mutateEntity, KIND_PREFIX, KIND_LAYER, cloneEntity } from '../src/engine/map';
+import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT, MapHistory, MapIndex, MapSceneBridge, MapNode, mapToScene, addWithPatch, removeWithPatch, duplicateWithPatch, updateWithPatch, applyPatch, defaultEntity, mutateEntity, KIND_PREFIX, KIND_LAYER, cloneEntity } from '../src/engine/map';
+import { lintMap, lintEntity, issueCounts, issuesById } from '../src/dev/map-editor/lint';
+import { createEditor } from '../src/dev/map-editor/editor';
+import { cloneDoc, replaceDocInPlace } from '../src/engine/map';
 import { visualOf, outlineOf, propBox, syncDerivedData, KIND_ORDER, KIND_LABEL, KIND_DOT, DEFAULT_HIDDEN, MARKER_KINDS } from '../src/dev/map-editor/visual';
 import { blobSha, DEFAULT_PUBLISH, publishMap, toBase64 } from '../src/dev/map-editor/publish';
 
@@ -1686,6 +1689,271 @@ test('редактирование карты не ломает формат: с
   const copy = cloneEntity(findEntity(doc, added.id)!);
   copy.data.type = 'car';
   assert.notEqual(findEntity(doc, added.id)?.data.type, 'car');
+});
+
+group('Этап 5: мост MapDoc → сцена движка (src/engine/map/bridge.ts) и замечания (src/dev/map-editor/lint.ts)');
+
+test('mapToScene: каждая сущность карты становится сущностью сцены с MapNode и тем же трансформом', () => {
+  const doc = createEmptyDoc({ name: 'Мост' });
+  const house = addEntity(doc, defaultEntity('building', doc, { x: 5, y: 0, z: -3 }));
+  house.name = 'Дом';
+  house.transform.rotation = { x: 0.1, y: 0.5, z: -0.2 };
+  const lamp = addEntity(doc, defaultEntity('prop', doc, { x: 1, y: 2, z: 3 }));
+  lamp.visible = false;
+  const bridge = mapToScene(doc);
+  assert.equal(bridge.scene.name, 'Мост');
+  assert.equal(bridge.nodes().length, 2);
+  const h = bridge.entity(house.id)!;
+  assert.equal(h.name, 'Дом');
+  assert.equal(h.get(MapNode)?.kind, 'building');
+  assert.equal(h.get(MapNode)?.mapId, house.id);
+  assert.deepEqual(h.transform.position, house.transform.position);
+  assert.deepEqual(h.transform.rotation, house.transform.rotation);
+  assert.deepEqual(h.transform.scale, house.transform.scale);
+  assert.equal(h.active, true);
+  assert.equal(bridge.mapIdOf(h), house.id);
+  assert.equal(bridge.entity(lamp.id)?.active, false, 'скрытая сущность карты неактивна в сцене');
+  assert.equal(bridge.scene.with(MapNode).length, 2);
+  // Сцена — обычная сцена ядра: по ней работают системы и поиск.
+  assert.equal(bridge.scene.find('Дом'), h);
+  assert.equal(bridge.scene.entities.length, 2);
+});
+
+test('мост двусторонний: правка сцены доезжает до карты, правка карты — до сцены', () => {
+  const doc = createEmptyDoc({ name: 'Мост' });
+  const e = addEntity(doc, defaultEntity('building', doc, { x: 0, y: 0, z: 0 }));
+  const bridge = new MapSceneBridge().load(doc);
+  const node = bridge.entity(e.id)!;
+  // Система подвинула сущность сцены.
+  node.transform.position = { x: 10, y: 20, z: 30 };
+  node.transform.scale = { x: 2, y: 3, z: 4 };
+  assert.equal(bridge.syncToDoc(e.id, doc), true);
+  assert.deepEqual(e.transform.position, { x: 10, y: 20, z: 30 });
+  assert.deepEqual(e.transform.scale, { x: 2, y: 3, z: 4 });
+  assert.equal(bridge.syncToDoc(e.id, doc), false, 'повторная синхронизация без изменений — false');
+
+  // Инспектор подвинул запись карты.
+  e.transform.position = { x: -1, y: 2, z: -3 };
+  assert.equal(bridge.syncFromDoc(e.id, doc), true);
+  assert.deepEqual(node.transform.position, { x: -1, y: 2, z: -3 });
+
+  // flushToDoc переносит изменения всех сущностей сцены разом.
+  node.transform.position.x = 100;
+  const second = addEntity(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
+  bridge.applyToScene(doc, { id: second.id, before: null, after: cloneEntity(second), index: 1 });
+  bridge.entity(second.id)!.transform.position.z = 50;
+  assert.equal(bridge.flushToDoc(doc), 2);
+  assert.equal(e.transform.position.x, 100);
+  assert.equal(second.transform.position.z, 50);
+  assert.equal(bridge.flushToDoc(doc), 0);
+});
+
+test('патчи истории (add/update/remove/undo/redo) синхронизируют сцену движка', () => {
+  const doc = createEmptyDoc({ name: 'Патчи' });
+  const bridge = mapToScene(doc);
+  const h = new MapHistory();
+
+  const a = defaultEntity('building', doc, { x: 1, y: 0, z: 2 });
+  const pAdd = addWithPatch(doc, a);
+  h.record(pAdd);
+  bridge.applyToScene(doc, pAdd);
+  assert.equal(bridge.nodes().length, 1);
+  assert.deepEqual(bridge.entity(a.id)!.transform.position, { x: 1, y: 20, z: 2 });
+
+  const pUpd = updateWithPatch(doc, a.id, (x) => { x.name = 'Дом'; x.transform.position.x = 9; })!;
+  h.record(pUpd);
+  bridge.applyToScene(doc, pUpd);
+  assert.equal(bridge.entity(a.id)!.name, 'Дом');
+  assert.equal(bridge.entity(a.id)!.transform.position.x, 9);
+  assert.equal(bridge.entity(a.id)!.get(MapNode)?.name, 'Дом');
+
+  const pDup = duplicateWithPatch(doc, a.id, 4)!;
+  h.record(pDup);
+  bridge.applyToScene(doc, pDup);
+  assert.equal(bridge.nodes().length, 2);
+  assert.equal(bridge.entity(pDup.id)!.transform.position.x, 13);
+
+  const pRem = removeWithPatch(doc, a.id)!;
+  h.record(pRem);
+  bridge.applyToScene(doc, pRem);
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(a.id), undefined);
+  assert.equal(bridge.scene.entities.length, 1);
+
+  // Откат удаления возвращает сущность в сцену.
+  const undone = h.undo(doc)!;
+  bridge.applyToScene(doc, undone, true);
+  assert.equal(bridge.nodes().length, 2);
+  assert.equal(bridge.entity(a.id)?.name, 'Дом');
+
+  // Откат дублирования убирает копию из сцены.
+  const undoneDup = h.undo(doc)!;
+  bridge.applyToScene(doc, undoneDup, true);
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(pDup.id), undefined);
+  // Откат правки возвращает прежние имя и позицию в сцене.
+  const undone2 = h.undo(doc)!;
+  bridge.applyToScene(doc, undone2, true);
+  assert.equal(bridge.entity(a.id)?.name, 'Новое здание');
+  assert.equal(bridge.entity(a.id)?.transform.position.x, 1);
+  // Повтор — снова «Дом» на x=9.
+  const redone = h.redo(doc)!;
+  bridge.applyToScene(doc, redone, false);
+  assert.equal(bridge.entity(a.id)?.name, 'Дом');
+  assert.equal(bridge.entity(a.id)?.transform.position.x, 9);
+  // Компонент остался тем же объектом — системы держат ссылки.
+  assert.ok(bridge.entity(a.id)?.get(MapNode));
+});
+
+test('applyPatch применяет и документ, и сцену; reload перестраивает сцену после импорта', () => {
+  const doc = createEmptyDoc({ name: 'A' });
+  const e = addEntity(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
+  const bridge = mapToScene(doc);
+  const patch = updateWithPatch(doc, e.id, (x) => { x.transform.position.z = 7; })!;
+  bridge.applyPatch(doc, patch, false);
+  assert.equal(findEntity(doc, e.id)?.transform.position.z, 7);
+  assert.equal(bridge.entity(e.id)?.transform.position.z, 7);
+  bridge.applyPatch(doc, patch, true);
+  assert.equal(findEntity(doc, e.id)?.transform.position.z, 0);
+  assert.equal(bridge.entity(e.id)?.transform.position.z, 0);
+
+  // Импорт другой карты: документ заменяется, сцена перестраивается.
+  const other = createEmptyDoc({ name: 'B' });
+  addEntity(other, defaultEntity('building', other));
+  addEntity(other, defaultEntity('building', other));
+  bridge.reload(other);
+  assert.equal(bridge.scene.name, 'A', 'сцена остаётся той же, меняется содержимое');
+  assert.equal(bridge.nodes().length, 2);
+  assert.equal(bridge.scene.entities.length, 2);
+});
+
+test('снимки истории: замена всего документа (импорт) отменяется и повторяется', () => {
+  const doc = createEmptyDoc({ name: 'Старая' });
+  addEntity(doc, defaultEntity('prop', doc));
+  const h = new MapHistory();
+  const before = cloneDoc(doc);
+  const next = createEmptyDoc({ name: 'Новая' });
+  addEntity(next, defaultEntity('building', next));
+  addEntity(next, defaultEntity('building', next));
+  const after = cloneDoc(next);
+  replaceDocInPlace(doc, after);
+  h.recordSnapshot(before, after, 'импорт');
+  assert.equal(doc.metadata.name, 'Новая');
+  assert.equal(doc.entities.length, 2);
+  assert.equal(h.peekUndoLabel(), 'импорт');
+  assert.equal(h.undo(doc), null);
+  assert.equal(doc.metadata.name, 'Старая');
+  assert.equal(doc.entities.length, 1);
+  assert.equal(doc.entities[0].kind, 'prop');
+  assert.equal(h.redo(doc), null);
+  assert.equal(doc.metadata.name, 'Новая');
+  assert.equal(doc.entities.length, 2);
+  // Снимки независимы: правка документа после отмены не портит снимок.
+  doc.metadata.name = 'Черновик';
+  h.undo(doc);
+  assert.equal(doc.metadata.name, 'Старая');
+  // Новая правка после отмены очищает стек повтора.
+  h.record(addWithPatch(doc, defaultEntity('sign', doc)));
+  assert.equal(h.canRedo, false);
+});
+
+test('lintMap: чистый экспорт города без замечаний, проблемы ловятся по видам', () => {
+  const clean = exportCityPlan(new CityPlan());
+  assert.deepEqual(lintMap(clean), [], 'у чистого города замечаний быть не должно');
+
+  const doc = exportCityPlan(new CityPlan());
+  // Дубликат id.
+  const copy = cloneEntity(doc.entities[0]);
+  doc.entities.push(copy);
+  const dup = lintMap(doc).filter((i) => i.code === 'duplicate-id');
+  assert.equal(dup.length, 2, 'оба дубля должны быть отмечены');
+  assert.equal(dup[0].level, 'error');
+  doc.entities.pop();
+
+  // Нулевой размер и пустое имя у здания.
+  const house = doc.entities.find((e) => e.kind === 'building')!;
+  house.transform.scale.y = 0;
+  house.name = '';
+  const issues = lintEntity(doc, house);
+  assert.ok(issues.some((i) => i.code === 'zero-size'));
+  assert.ok(issues.some((i) => i.code === 'empty-name'));
+  assert.ok(!issues.some((i) => i.code === 'outside-world'), 'нулевой размер не делает здание «вне города»');
+
+  // Выход за границы мира.
+  const far = doc.entities.find((e) => e.kind === 'building')!;
+  far.transform.position.x = 99999;
+  const out = lintMap(doc).filter((i) => i.code === 'outside-world' && i.id === far.id);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].level, 'warning');
+
+  // Отрицательный масштаб.
+  const sign = doc.entities.find((e) => e.kind === 'sign')!;
+  sign.transform.scale.x = -1;
+  assert.ok(lintMap(doc).some((i) => i.code === 'negative-scale' && i.id === sign.id));
+
+  // Некорректное число.
+  const road = doc.entities.find((e) => e.kind === 'road')!;
+  road.transform.position.x = Number.NaN;
+  assert.ok(lintMap(doc).some((i) => i.code === 'bad-number' && i.id === road.id));
+
+  // Карта без мира.
+  const empty = createEmptyDoc({ name: 'Без мира' });
+  assert.ok(lintMap(empty).some((i) => i.code === 'no-world' && i.level === 'warning'));
+
+  const counts = issueCounts(lintMap(doc));
+  assert.ok(counts.errors >= 1 && counts.warnings >= 2);
+  const byId = issuesById(lintMap(doc));
+  assert.ok((byId.get(far.id) ?? []).some((i) => i.code === 'outside-world'));
+});
+
+test('редактор карт: замечания, метаданные и сцена движка после операций', () => {
+  // Чистая логика редактора без DOM: подставляем заглушку сцены и UI.
+  const doc = createEmptyDoc({ name: 'Тест' });
+  const index = new MapIndex(doc);
+  const history = new MapHistory();
+  const stage = { rebuild() {}, refresh() {}, select() {}, focus() {}, placePoint: () => ({ x: 0, y: 0, z: 0 }), selectedPosition: () => null };
+  const ui = { renderTree() {}, renderInspector() {}, renderStatus() {}, syncTransform() {} };
+  const bridge = new MapSceneBridge();
+  const ed = createEditor(doc, index, history, stage, ui, () => {}, bridge);
+  assert.equal(bridge.nodes().length, 0);
+  const e = ed.add('building')!;
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(e.id)?.get(MapNode)?.kind, 'building');
+  // Правка через инспектор — сцена видит новое имя.
+  ed.update(e.id, (x) => { x.name = 'Башня'; });
+  assert.equal(bridge.entity(e.id)?.name, 'Башня');
+  // Метаданные — в историю и отменяются.
+  ed.editMeta((m) => { m.name = 'Новое имя'; });
+  assert.equal(doc.metadata.name, 'Новое имя');
+  assert.equal(history.peekUndoLabel(), 'метаданные карты');
+  ed.undo();
+  assert.equal(doc.metadata.name, 'Тест');
+  // Удаление — сцена и документ без сущности; отмена возвращает обе.
+  ed.remove(e.id);
+  assert.equal(doc.entities.length, 0);
+  assert.equal(bridge.nodes().length, 0);
+  ed.undo();
+  assert.equal(doc.entities.length, 1);
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(e.id)?.name, 'Башня');
+  // Замена документа (импорт) — сцена перестраивается, отмена возвращает старую карту.
+  const other = createEmptyDoc({ name: 'Импорт' });
+  addEntity(other, defaultEntity('prop', other));
+  ed.replaceDoc(other, 'импорт');
+  assert.equal(doc.metadata.name, 'Импорт');
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(e.id), undefined);
+  ed.undo();
+  assert.equal(doc.metadata.name, 'Тест');
+  assert.equal(bridge.nodes().length, 1);
+  assert.equal(bridge.entity(e.id)?.name, 'Башня');
+  ed.redo();
+  assert.equal(doc.metadata.name, 'Импорт');
+  assert.equal(bridge.nodes().length, 1);
+  // Привязка к крыше: объект ставится в переданную точку поверхности.
+  const placed = ed.add('prop', { x: 5, y: 12, z: 7 })!;
+  assert.deepEqual(placed.transform.position, { x: 5, y: 12, z: 7 });
+  assert.equal(bridge.entity(placed.id)?.transform.position.y, 12);
 });
 
 group('Структура проекта');

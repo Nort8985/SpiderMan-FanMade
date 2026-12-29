@@ -7,6 +7,7 @@ import { createStage, type GizmoMode } from './stage';
 import { clearDraft, loadDraft, saveDraft } from './draft';
 import { DEFAULT_PUBLISH, publishMap } from './publish';
 import { DEFAULT_HIDDEN, KIND_DOT, KIND_LABEL, KIND_ORDER, syncDerivedData } from './visual';
+import { issueCounts, issuesById, lintMap, type MapIssue } from './lint';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
@@ -47,6 +48,14 @@ let draftTimer = 0;
 let lastDraftSave = 0;
 let draftFailed = false;
 let query = '';
+let showProblems = false;
+let issuesDirty = true;
+let issues: MapIssue[] = [];
+let issueIndex = new Map<string, MapIssue[]>();
+/** Режим «привязать к крыше»: следующий клик по сцене ставит объект на поверхность. */
+let placeKind: MapKind | null = null;
+/** Последний вид, выбранный в панели «Добавить» — его поставит кнопка «На крышу». */
+let lastAddKind: MapKind = 'prop';
 let expanded = new Set<MapKind>(['building', 'road', 'bridge', 'roof', 'patch', 'prop', 'sign', 'entity', 'spawn']);
 const hiddenKinds = new Set<MapKind>(DEFAULT_HIDDEN);
 
@@ -57,6 +66,7 @@ function setStatus(text: string, isDirty = false): void {
 
 function markDirty(): void {
   dirty = true;
+  issuesDirty = true;
   setStatus('Есть несохранённые изменения · черновик сохраняется автоматически', true);
   scheduleDraft();
 }
@@ -78,6 +88,20 @@ async function saveDraftNow(): Promise<void> {
   else if (dirty) setStatus(`Черновик сохранён · ${new Date(now).toLocaleTimeString('ru-RU')}`, true);
 }
 
+/** Пересчитывает замечания по всей карте (дубли id, выход за границы мира, нулевые размеры). */
+function refreshIssues(): void {
+  issues = lintMap(doc);
+  issuesDirty = false;
+  issueIndex = issuesById(issues);
+  const { errors, warnings } = issueCounts(issues);
+  const btnIssues = btn('issuesBtn');
+  btnIssues.textContent = errors || warnings ? `Замечания: ${errors + warnings}` : 'Замечания';
+  btnIssues.classList.toggle('has-errors', errors > 0);
+  btnIssues.classList.toggle('has-warnings', errors === 0 && warnings > 0);
+  btnIssues.disabled = errors + warnings === 0;
+  btnIssues.title = errors + warnings ? `Ошибок: ${errors}, предупреждений: ${warnings} — показать` : 'Замечаний нет';
+}
+
 function validateNow(): boolean {
   const check = validateMap(doc);
   if (!check.ok) {
@@ -89,11 +113,13 @@ function validateNow(): boolean {
 
 // ── Иерархия ──
 function renderTree(): void {
+  if (issuesDirty) refreshIssues();
   const q = query.trim().toLowerCase();
   const selected = editor.selected();
   const byKind = new Map<MapKind, MapEntity[]>();
   for (const e of doc.entities) {
     if (q && !e.name.toLowerCase().includes(q) && !e.id.toLowerCase().includes(q)) continue;
+    if (showProblems && !issueIndex.has(e.id)) continue;
     const list = byKind.get(e.kind);
     if (list) list.push(e); else byKind.set(e.kind, [e]);
   }
@@ -111,12 +137,15 @@ function renderTree(): void {
       const e = list[i];
       const active = e.id === selected ? ' active' : '';
       const vis = e.visible ? '' : ' hidden-item';
-      parts.push(`<div class="item${active}${vis}" role="treeitem" data-id="${escapeAttr(e.id)}" title="${escapeAttr(e.name)} · ${escapeAttr(e.id)}"><span class="name">${escapeHtml(e.name)}</span><span class="id">${escapeHtml(e.id)}</span></div>`);
+      const mine = issueIndex.get(e.id);
+      const hasErr = !!mine?.some((i) => i.level === 'error');
+      const mark = mine ? `<span class="warn ${hasErr ? 'err' : ''}" title="${escapeAttr(mine.map((i) => i.message).join('; '))}">${hasErr ? '✕' : '!'}</span>` : '';
+      parts.push(`<div class="item${active}${vis}${mine ? ' has-issue' : ''}" role="treeitem" data-id="${escapeAttr(e.id)}" title="${escapeAttr(e.name)} · ${escapeAttr(e.id)}${mine ? ' — ' + escapeAttr(mine.map((i) => i.message).join('; ')) : ''}"><span class="name">${escapeHtml(e.name)}</span>${mark}<span class="id">${escapeHtml(e.id)}</span></div>`);
     }
     if (list.length > LIMIT) parts.push(`<div class="empty">…и ещё ${(list.length - LIMIT).toLocaleString('ru-RU')} — уточните поиск</div>`);
     parts.push('</div></details>');
   }
-  treeEl.innerHTML = parts.length ? parts.join('') : '<div class="empty">Ничего не найдено</div>';
+  treeEl.innerHTML = parts.length ? parts.join('') : `<div class="empty">${showProblems ? 'Замечаний нет — карта в порядке' : 'Ничего не найдено'}</div>`;
 }
 
 function escapeHtml(s: string): string {
@@ -168,20 +197,28 @@ function renderInspector(): void {
         </div>
         <div class="totals"><span>Всего: ${s.total.toLocaleString('ru-RU')}</span>${chips}</div>
       </div>
+      <div class="insp-sec"><h3>Замечания</h3>
+        ${issueCounts(issues).errors + issueCounts(issues).warnings === 0
+          ? '<div class="muted">Карта в порядке: дублей id, объектов вне города и нулевых размеров нет.</div>'
+          : `<div class="issues">${issues.slice(0, 12).map((i) => `<div class="issue ${i.level}">${escapeHtml(i.message)}${i.id ? ` <button class="link" data-goto="${escapeAttr(i.id)}">выбрать</button>` : ''}</div>`).join('')}${issues.length > 12 ? `<div class="muted">…и ещё ${issues.length - 12}</div>` : ''}</div>`}
+      </div>
       <div class="insp-sec"><h3>Файл</h3>
         <div class="muted">Формат SpiderMap/1. «Сохранить» скачивает компактный JSON — его можно положить в public/meridian.map.json и загрузить в игру.</div>
       </div>`;
     const nameInput = $<HTMLInputElement>('metaName');
     nameInput.addEventListener('change', () => {
-      doc.metadata.name = nameInput.value.trim() || 'Карта';
-      markDirty();
+      const v = nameInput.value.trim() || 'Карта';
+      editor.editMeta((m) => { m.name = v; });
       renderTree();
     });
     const descInput = $<HTMLInputElement>('metaDesc');
     descInput.addEventListener('change', () => {
-      doc.metadata.description = descInput.value.trim() || undefined;
-      markDirty();
+      const v = descInput.value.trim() || undefined;
+      editor.editMeta((m) => { m.description = v; });
     });
+    for (const b of inspectorEl.querySelectorAll<HTMLElement>('[data-goto]')) {
+      b.addEventListener('click', () => { editor.select(b.dataset.goto ?? null); stage.focus(); });
+    }
     return;
   }
   const t = e.transform;
@@ -189,6 +226,7 @@ function renderInspector(): void {
   inspectorEl.innerHTML = `
     <div class="insp-head"><span class="kinddot" style="background:${KIND_DOT[e.kind]}"></span><span class="kind">${KIND_LABEL[e.kind]}</span></div>
     <div class="insp-id">${escapeHtml(e.id)}</div>
+    ${(issueIndex.get(e.id) ?? []).map((i) => `<div class="issue ${i.level}">${escapeHtml(i.message)}</div>`).join('')}
     <label class="field"><span>Имя</span><input id="fName" value="${escapeAttr(e.name)}" maxlength="80"></label>
     <label class="field"><span>Вид</span><select id="fKind">${kinds}</select></label>
     <label class="field"><span>Слой</span><input id="fLayer" value="${escapeAttr(e.layer)}" maxlength="40"></label>
@@ -222,7 +260,7 @@ function renderInspector(): void {
 
   const commit = (mutate: (x: MapEntity) => void | boolean) => editor.update(e.id, mutate);
   $('fName').addEventListener('change', () => { const v = input('fName').value.trim() || e.id; commit((x) => { x.name = v; }); });
-  $<HTMLSelectElement>('fKind').addEventListener('change', () => { const v = $<HTMLSelectElement>('fKind').value as MapKind; commit((x) => { x.kind = v; }); });
+  $<HTMLSelectElement>('fKind').addEventListener('change', () => { const v = $<HTMLSelectElement>('fKind').value as MapKind; lastAddKind = v; syncRoofButton(); commit((x) => { x.kind = v; }); });
   $('fLayer').addEventListener('change', () => { const v = input('fLayer').value.trim() || 'default'; commit((x) => { x.layer = v; }); });
   $('fVisible').addEventListener('change', () => { const v = input('fVisible').checked; commit((x) => { x.visible = v; }); });
   // Трансформ: при изменении любого поля собираем все девять значений и применяем разом.
@@ -276,9 +314,12 @@ const rad = (d: number): number => d * Math.PI / 180;
 const num = (s: string, fallback: number): number => { const v = Number(s); return Number.isFinite(v) ? v : fallback; };
 
 function renderStatus(): void {
+  issuesDirty = true;
   const h = editor.history();
   btn('undo').disabled = !h.canUndo;
   btn('redo').disabled = !h.canRedo;
+  btn('undo').title = h.canUndo ? `Отменить: ${h.peekUndoLabel() ?? 'правка'} (Ctrl+Z)` : 'Отменить (Ctrl+Z)';
+  btn('redo').title = 'Повторить (Ctrl+Y)';
   if (dirty) setStatus(`Есть несохранённые изменения · ${doc.entities.length.toLocaleString('ru-RU')} объектов`, true);
   else setStatus(`${baseName} · ${doc.entities.length.toLocaleString('ru-RU')} объектов · изменений нет`);
   void draftFailed;
@@ -292,7 +333,8 @@ for (const kind of ADDABLE_KINDS) {
   b.dataset.kind = kind;
   b.innerHTML = `<span style="--dot:${KIND_DOT[kind]}"></span>${ADD_LABEL[kind] ?? KIND_LABEL[kind]}`;
   b.style.setProperty('--dot', KIND_DOT[kind]);
-  b.addEventListener('click', () => { editor.add(kind); });
+  b.addEventListener('click', () => { lastAddKind = kind; syncRoofButton(); editor.add(kind); refreshIssues(); renderTree(); });
+  b.addEventListener('contextmenu', (ev) => { ev.preventDefault(); lastAddKind = kind; syncRoofButton(); startPlaceOnSurface(kind); });
   addList.appendChild(b);
 }
 
@@ -314,6 +356,50 @@ btn('snap').addEventListener('click', () => {
   btn('snap').setAttribute('aria-pressed', String(snapOn));
   stage.setSnap(snapOn);
 });
+
+// ── Привязать к крыше: правый клик по кнопке вида или кнопка «На крышу» ──
+function setPlaceHint(): void {
+  const hint = document.getElementById('hint');
+  if (!hint) return;
+  if (placeKind) hint.textContent = `Кликните по крыше или поверхности, чтобы поставить: ${KIND_LABEL[placeKind]} · Esc — отмена`;
+  else hint.textContent = 'Клик — выбрать · гизмо — двигать · колесо — масштаб · правая кнопка — камера';
+  canvas.style.cursor = placeKind ? 'crosshair' : '';
+}
+function startPlaceOnSurface(kind: MapKind): void {
+  placeKind = kind;
+  setPlaceHint();
+  setStatus(`Выберите место на крыше или земле для «${KIND_LABEL[kind]}» (Esc — отмена)`, true);
+}
+function cancelPlace(): void {
+  if (!placeKind) return;
+  placeKind = null;
+  setPlaceHint();
+  renderStatus();
+}
+// В режиме привязки клик по сцене ставит объект, а не выбирает существующий:
+// pointerdown в фазе захвата срабатывает раньше OrbitControls и гизмо, поэтому просто
+// запоминаем точку, а на pointerup ставим объект и гасим выбор.
+let placeDown: { x: number; y: number } | null = null;
+canvas.addEventListener('pointerdown', (ev) => {
+  if (!placeKind || ev.button !== 0) return;
+  placeDown = { x: ev.clientX, y: ev.clientY };
+}, true);
+canvas.addEventListener('pointerup', (ev) => {
+  if (!placeKind || ev.button !== 0 || !placeDown) return;
+  const moved = Math.hypot(ev.clientX - placeDown.x, ev.clientY - placeDown.y);
+  placeDown = null;
+  if (moved > 6) return;
+  ev.stopImmediatePropagation();
+  const hit = stage.surfaceAt(ev.clientX, ev.clientY);
+  if (!hit) { cancelPlace(); return; }
+  const kind = placeKind;
+  placeKind = null;
+  setPlaceHint();
+  const e = editor.add(kind, hit.point);
+  refreshIssues();
+  renderTree();
+  if (e) setStatus(`Добавлено: ${KIND_LABEL[kind]} · ${hit.surface === 'ground' ? 'земля' : 'поверхность'} y=${hit.point.y.toFixed(2)}`, true);
+}, true);
 
 // ── Модальное окно JSON ──
 let modalMode: 'export' | 'new' | 'import' = 'export';
@@ -418,8 +504,8 @@ input('file').addEventListener('change', async () => {
 });
 
 // ── Кнопки сцены ──
-btn('undo').addEventListener('click', () => editor.undo());
-btn('redo').addEventListener('click', () => editor.redo());
+btn('undo').addEventListener('click', () => { editor.undo(); refreshIssues(); renderTree(); });
+btn('redo').addEventListener('click', () => { editor.redo(); refreshIssues(); renderTree(); });
 btn('focusBtn').addEventListener('click', () => stage.focus());
 btn('topBtn').addEventListener('click', () => stage.topView());
 btn('resetViewBtn').addEventListener('click', () => stage.resetView());
@@ -427,6 +513,16 @@ btn('showAll').addEventListener('click', () => {
   for (const kind of KIND_ORDER) { hiddenKinds.delete(kind); stage.setKindVisible(kind, true); }
   renderTree();
 });
+btn('issuesBtn').addEventListener('click', () => {
+  showProblems = !showProblems;
+  btn('issuesBtn').setAttribute('aria-pressed', String(showProblems));
+  for (const kind of KIND_ORDER) { hiddenKinds.delete(kind); stage.setKindVisible(kind, true); }
+  renderTree();
+});
+btn('roofBtn').addEventListener('click', () => startPlaceOnSurface(lastAddKind));
+/** Подпись кнопки «На крышу» показывает, какой вид будет поставлен. */
+function syncRoofButton(): void { btn('roofBtn').textContent = `На крышу: ${ADD_LABEL[lastAddKind] ?? KIND_LABEL[lastAddKind]}`; }
+syncRoofButton();
 const leftPanel = document.querySelector<HTMLElement>('aside.left')!;
 const rightPanel = document.querySelector<HTMLElement>('aside.right')!;
 // На узком экране панели — выдвижные шторки поверх сцены; открываем по одной.
@@ -440,12 +536,13 @@ function typing(ev: KeyboardEvent): boolean {
 }
 window.addEventListener('keydown', (ev) => {
   const mod = ev.ctrlKey || ev.metaKey;
-  if (mod && ev.code === 'KeyZ' && !ev.shiftKey) { if (typing(ev)) return; ev.preventDefault(); editor.undo(); return; }
-  if (mod && (ev.code === 'KeyY' || (ev.code === 'KeyZ' && ev.shiftKey))) { if (typing(ev)) return; ev.preventDefault(); editor.redo(); return; }
+  if (mod && ev.code === 'KeyZ' && !ev.shiftKey) { if (typing(ev)) return; ev.preventDefault(); editor.undo(); refreshIssues(); renderTree(); return; }
+  if (mod && (ev.code === 'KeyY' || (ev.code === 'KeyZ' && ev.shiftKey))) { if (typing(ev)) return; ev.preventDefault(); editor.redo(); refreshIssues(); renderTree(); return; }
   if (mod && ev.code === 'KeyS') { ev.preventDefault(); btn('saveBtn').click(); return; }
   if (mod && ev.code === 'KeyD') { ev.preventDefault(); editor.duplicate(); return; }
   if (typing(ev)) return;
-  if (ev.code === 'Delete' || ev.code === 'Backspace') { ev.preventDefault(); editor.remove(); }
+  if (ev.code === 'Escape' && placeKind) { cancelPlace(); return; }
+  if (ev.code === 'Delete' || ev.code === 'Backspace') { ev.preventDefault(); editor.remove(); refreshIssues(); renderTree(); }
   else if (ev.code === 'KeyF') { stage.focus(); }
   else if (ev.code === 'KeyW') { setMode('translate'); }
   else if (ev.code === 'KeyE') { setMode('rotate'); }
@@ -577,6 +674,8 @@ async function boot(): Promise<void> {
   if (fromDraft) { dirty = true; setStatus(`Восстановлен черновик (${baseName}) · ${doc.entities.length.toLocaleString('ru-RU')} объектов`, true); }
   loadingEl.style.display = 'none';
   setMode(currentMode);
+  refreshIssues();
+  renderTree();
   validateNow();
 
   // Отладочная ручка для браузерных проверок (как window.__game у игры).
@@ -588,6 +687,8 @@ async function boot(): Promise<void> {
     saveDraftNow,
     clearDraft: async () => { await clearDraft(); dirty = false; },
     mode: () => currentMode,
+    lint: () => lintMap(doc),
+    scene: () => editor.scene(),
   };
 }
 
