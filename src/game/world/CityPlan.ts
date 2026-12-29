@@ -1,4 +1,6 @@
 import { clamp, lerp, RNG } from '../core/math';
+import type { MapDoc } from '../../engine/map/schema';
+import { planFromDoc } from './PlanFromMap';
 
 /**
  * План города — чистые данные без графики: сетка улиц, кварталы, объёмы зданий, детали.
@@ -270,6 +272,35 @@ export class CityPlan {
     if (i >= 2 && i <= 3 && j <= 5) return 'office';
     if (i === 4 || i === 5) return j === 0 || j >= 9 ? 'living' : 'office';
     return 'living';
+  }
+
+  /**
+   * Создаёт план из готовых данных (например, из документа карты MapDoc).
+   * Порядок дорог сохраняется, поэтому проверки roadXExists/roadZExists работают
+   * по тем же индексам, что и в процедурном городе.
+   */
+  static fromData(data: {
+    roadsX: Road[]; roadsZ: Road[]; blocks: Block[]; bridges: Bridge[];
+    bounds: Rect; river: Rect; park: Rect;
+    volumes: Volume[]; boxes: DetailBox[]; props: Prop[]; signs: Sign[];
+    perches: Perch[]; roofs: Roof[]; patches: Patch[];
+    landmark?: { x: number; z: number; top: number };
+    site?: { x: number; z: number };
+    rail?: { x: number; z0: number; z1: number; stations: number[] };
+  }): CityPlan {
+    // Object.create не запускает инициализаторы полей класса, поэтому задаём все поля явно.
+    const plan = Object.create(CityPlan.prototype) as CityPlan;
+    const raw = plan as unknown as Record<string, unknown>;
+    for (const k of ['roadsX', 'roadsZ', 'blocks', 'bridges', 'bounds', 'river', 'park', 'volumes', 'boxes', 'props', 'signs', 'perches', 'roofs', 'patches'] as const) raw[k] = data[k];
+    raw.landmark = data.landmark ?? { x: 0, z: 0, top: 0 };
+    raw.site = data.site ?? { x: 0, z: 0 };
+    raw.rail = data.rail ?? { x: 0, z0: 0, z1: 0, stations: [] };
+    return plan;
+  }
+
+  /** Загружает план из документа карты (обратный адаптер к exportCityPlan). */
+  static fromDoc(doc: MapDoc): CityPlan {
+    return CityPlan.fromData(planFromDoc(doc));
   }
 
   /** Дорога разрывается парком и рекой (кроме мостов). */

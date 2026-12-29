@@ -1078,6 +1078,94 @@ test('экспорт процедурного города: все объект�
   assert.equal(serializeMap(exportCityPlan(new CityPlan()), { compact: true }), compact, 'экспорт должен быть детерминированным');
 });
 
+group('Загрузка карты в игру (src/game/world/PlanFromMap.ts, MapLoader.ts)');
+
+test('MapDoc → CityPlan: все объекты города восстанавливаются, город ведёт себя как исходный', () => {
+  const original = new CityPlan();
+  const doc = exportCityPlan(original);
+  const restored = CityPlan.fromDoc(doc);
+  for (const k of ['roadsX', 'roadsZ', 'blocks', 'bridges', 'volumes', 'boxes', 'props', 'signs', 'perches', 'roofs', 'patches'] as const) {
+    assert.equal(restored[k].length, original[k].length, `${k}: ${restored[k].length} вместо ${original[k].length}`);
+  }
+  assert.deepEqual(restored.bounds, original.bounds);
+  assert.deepEqual(restored.river, original.river);
+  assert.deepEqual(restored.park, original.park);
+  assert.deepEqual(restored.landmark, original.landmark);
+  assert.deepEqual(restored.site, original.site);
+  assert.deepEqual(restored.rail, original.rail);
+  // Объёмы совпадают с точностью до округления 4 знака.
+  for (let i = 0; i < original.volumes.length; i += 97) {
+    const a = original.volumes[i], b = restored.volumes[i];
+    assert.ok(Math.abs(a.x - b.x) < 1e-4 && Math.abs(a.y - b.y) < 1e-4 && Math.abs(a.h - b.h) < 1e-4);
+    assert.equal(a.style, b.style);
+  }
+  // Методы плана работают на восстановленных данных.
+  assert.equal(restored.isWater(0, 0), original.isWater(0, 0));
+  assert.equal(restored.isWater(200, 0), original.isWater(200, 0));
+  assert.ok(Math.abs(restored.roadHeight(200, -333) - original.roadHeight(200, -333)) < 1e-4);
+  assert.equal(restored.hasSignal(2, 2), original.hasSignal(2, 2));
+  assert.equal(restored.roadXExists(3, 3), original.roadXExists(3, 3));
+  assert.equal(restored.roadZExists(2, 7), original.roadZExists(2, 7));
+  const block = restored.blockAt(original.landmark.x, original.landmark.z);
+  assert.ok(block && block.i >= 0);
+  // Повторный экспорт даёт ту же карту (с точностью до 4 знаков).
+  assert.equal(serializeMap(exportCityPlan(restored), { compact: true }), serializeMap(doc, { compact: true }));
+});
+
+test('круговорот через компактный JSON: файл → MapDoc → CityPlan → экспорт', () => {
+  const doc = exportCityPlan(new CityPlan());
+  const compact = serializeMap(doc, { compact: true });
+  const parsed = parseMap(compact);
+  const plan = CityPlan.fromDoc(parsed);
+  assert.equal(plan.volumes.length, doc.entities.filter((e) => e.kind === 'building').length);
+  assert.equal(plan.props.length, doc.entities.filter((e) => e.kind === 'prop').length);
+  assert.equal(plan.perches.length, doc.entities.filter((e) => e.kind === 'perch').length);
+  assert.equal(serializeMap(exportCityPlan(plan), { compact: true }), compact);
+});
+
+test('загрузчик карты: файл, откат и явные режимы', async () => {
+  const { loadGameMap, fetchMapDoc } = await import('../src/game/world/MapLoader');
+  const { defaultSettings } = await import('../src/game/core/Settings');
+  const doc = exportCityPlan(new CityPlan());
+  const text = serializeMap(doc, { compact: true });
+  const calls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    if (String(url).includes('bad')) return { ok: true, text: async () => 'не json' } as Response;
+    if (String(url).includes('404')) return { ok: false, status: 404 } as Response;
+    return { ok: true, text: async () => text } as Response;
+  }) as typeof fetch;
+  try {
+    const s = defaultSettings(false);
+    // Авто: файл найден — берём его.
+    const auto = await loadGameMap(s, false, new URLSearchParams());
+    assert.equal(auto?.origin, 'file');
+    assert.equal(auto?.doc?.entities.length, doc.entities.length);
+    // Генерация: файл не запрашиваем.
+    s.gameplay.mapSource = 'procedural';
+    const gen = await loadGameMap(s, false, new URLSearchParams());
+    assert.equal(gen?.doc, null);
+    // Явный ?map=procedural сильнее настройки.
+    s.gameplay.mapSource = 'file';
+    assert.equal((await loadGameMap(s, false, new URLSearchParams('map=procedural')))?.doc, null);
+    // Авто + битый файл: откат на генерацию с причиной.
+    s.gameplay.mapSource = 'auto';
+    const bad = await loadGameMap(s, false, new URLSearchParams('map=bad.map.json'));
+    assert.equal(bad?.doc, null);
+    assert.ok(bad?.fallback);
+    // Явно запрошенный файл, которого нет, — ошибка, а не тихая подмена.
+    const explicit = await loadGameMap(s, false, new URLSearchParams('map=404.map.json'));
+    assert.ok(explicit.fallback, 'файл не найден — должна остаться причина отката');
+    assert.equal(explicit.doc, null);
+    // Прямая загрузка: битый JSON и 404 дают причину.
+    assert.ok((await fetchMapDoc('bad.map.json')).error);
+    assert.ok((await fetchMapDoc('404.map.json')).error);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 group('Ядро движка (src/engine)');
 
 test('сущности образуют иерархию и считают мировые координаты', () => {

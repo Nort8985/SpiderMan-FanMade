@@ -133,6 +133,7 @@ export function normalizeWorld(world: Partial<MapWorld> | undefined): MapWorld |
   const landmark = isObject(world.landmark) ? world.landmark : {} as Record<string, unknown>;
   const site = isObject(world.site) ? world.site : {} as Record<string, unknown>;
   return {
+    grid: isObject(world.grid) ? { cols: Number(world.grid.cols) || 0, rows: Number(world.grid.rows) || 0 } : undefined,
     bounds: rect(world.bounds),
     river: rect(world.river),
     park: rect(world.park),

@@ -28,6 +28,7 @@ export function exportCityPlan(plan: Plan, name = 'Меридиан'): MapDoc {
 
   const rectData = (r: Rect) => ({ x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 });
   const world: MapWorld = {
+    grid: { cols: plan.roadsX.length - 1, rows: plan.roadsZ.length - 1 },
     bounds: rectData(plan.bounds),
     river: rectData(plan.river),
     park: rectData(plan.park),
@@ -38,10 +39,10 @@ export function exportCityPlan(plan: Plan, name = 'Меридиан'): MapDoc {
 
   // Дороги: полосы движения как отдельные сущности (для редактора и трафика).
   for (const r of plan.roadsX) {
-    push('road-x', 'road', `Проспект X ${r.c.toFixed(0)}`, 'roads', { x: r.c, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: r.hw * 2, y: 1, z: plan.bounds.z1 - plan.bounds.z0 }, { axis: 'x', halfWidth: r.hw, lanes: r.lanes, avenue: r.avenue });
+    push('road-x', 'road', `Проспект X ${r.c.toFixed(0)}`, 'roads', { x: r.c, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: r.hw * 2, y: 1, z: plan.bounds.z1 - plan.bounds.z0 }, { axis: 'x', index: plan.roadsX.indexOf(r), halfWidth: r.hw, lanes: r.lanes, avenue: r.avenue });
   }
   for (const r of plan.roadsZ) {
-    push('road-z', 'road', `Улица Z ${r.c.toFixed(0)}`, 'roads', { x: 0, y: 0, z: r.c }, { x: 0, y: 0, z: 0 }, { x: plan.bounds.x1 - plan.bounds.x0, y: 1, z: r.hw * 2 }, { axis: 'z', halfWidth: r.hw, lanes: r.lanes, avenue: r.avenue });
+    push('road-z', 'road', `Улица Z ${r.c.toFixed(0)}`, 'roads', { x: 0, y: 0, z: r.c }, { x: 0, y: 0, z: 0 }, { x: plan.bounds.x1 - plan.bounds.x0, y: 1, z: r.hw * 2 }, { axis: 'z', index: plan.roadsZ.indexOf(r), halfWidth: r.hw, lanes: r.lanes, avenue: r.avenue });
   }
 
   // Кварталы.
@@ -49,17 +50,21 @@ export function exportCityPlan(plan: Plan, name = 'Меридиан'): MapDoc {
     push('block', 'block', `Квартал ${b.i}:${b.j}`, 'blocks', { x: (b.rect.x0 + b.rect.x1) / 2, y: 0, z: (b.rect.z0 + b.rect.z1) / 2 }, { x: 0, y: 0, z: 0 }, { x: b.rect.x1 - b.rect.x0, y: 1, z: b.rect.z1 - b.rect.z0 }, { i: b.i, j: b.j, district: b.district, rect: b.rect });
   }
 
-  // Объёмы зданий: трансформ в центре объёма.
+  // Объёмы зданий: трансформ в центре объёма. Высоту и низ округляем до 4 знаков
+  // до вычисления центра, чтобы повторный экспорт после загрузки давал те же байты.
+  const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
   for (const v of plan.volumes) {
-    push('building', 'building', `Здание ${v.b}`, 'buildings', { x: v.x, y: v.y + v.h / 2, z: v.z }, { x: 0, y: 0, z: 0 }, { x: v.w, y: v.h, z: v.d }, {
+    const vh = r4(v.h), vy = r4(v.y);
+    push('building', 'building', `Здание ${v.b}`, 'buildings', { x: v.x, y: vy + vh / 2, z: v.z }, { x: 0, y: 0, z: 0 }, { x: v.w, y: vh, z: v.d }, {
       style: v.style, seed: v.seed, lit: v.lit, tint: v.tint, glass: v.glass, metal: v.metal, block: v.b,
-      size: { w: v.w, h: v.h, d: v.d }, baseY: v.y,
+      size: { w: r4(v.w), h: vh, d: r4(v.d) }, baseY: vy,
     });
   }
 
   // Детали (парапеты, балконы, карнизы): центр уже в мировых координатах.
   for (const d of plan.boxes) {
-    push('detail', 'entity', 'Деталь', 'details', { x: d.x, y: d.y + d.h / 2, z: d.z }, { x: 0, y: 0, z: 0 }, { x: d.w, y: d.h, z: d.d }, { color: d.color, solid: d.solid, size: { w: d.w, h: d.h, d: d.d }, baseY: d.y });
+    const dh = r4(d.h), dy = r4(d.y);
+    push('detail', 'entity', 'Деталь', 'details', { x: d.x, y: dy + dh / 2, z: d.z }, { x: 0, y: 0, z: 0 }, { x: d.w, y: dh, z: d.d }, { color: d.color, solid: d.solid, size: { w: r4(d.w), h: dh, d: r4(d.d) }, baseY: dy });
   }
 
   // Реквизит: позиция — точка опоры, поворот вокруг Y.

@@ -26,6 +26,8 @@ import { detectQuality, type Preset, phonePreset, PRESETS } from '../render/Qual
 import { SaveSystem } from '../save/SaveSystem';
 import { WebSystem } from '../websystem/WebSystem';
 import { CityPlan } from '../world/CityPlan';
+import type { MapDoc } from '../../engine/map/schema';
+import { loadGameMap } from '../world/MapLoader';
 import { WEATHER_LABEL } from '../world/Sky';
 import { World } from '../world/World';
 import { EventBus } from './Events';
@@ -122,12 +124,17 @@ export class Game {
     const raw = PRESETS[settings.graphics.quality === 'auto' ? auto : settings.graphics.quality];
     const preset = touch ? phonePreset(raw) : raw;
     const pipe = new Pipeline(canvas, preset);
-    const plan = new CityPlan();
+    const map = await loadGameMap(settings, touch);
+    const doc = map?.doc ?? null;
+    const plan = doc ? CityPlan.fromDoc(doc) : new CityPlan();
+    load(0.25, doc ? `Карта: ${map!.name}` : 'Город строится заново');
+    await new Promise((r) => setTimeout(r, 0));
     const phys = await PhysicsWorld.create();
     const world = await World.create(plan, phys, preset, (p, t) => load(0.08 + p * 0.72, t));
     load(0.86, 'Шьём костюм');
     await new Promise((r) => setTimeout(r, 0));
-    const g = new Game({ canvas, touch, save, settings, preset, auto, pipe, plan, phys, world, profile });
+    const g = new Game({ canvas, touch, save, settings, preset, auto, pipe, plan, phys, world, profile, map: doc });
+    g.mapFallback = map.fallback ?? null;
     await Promise.all(SUITS.map(async ({ id }) => {
       try {
         await g.hero.loadSuit(id);
@@ -147,7 +154,8 @@ export class Game {
     return g;
   }
 
-  private constructor(o: { canvas: HTMLCanvasElement; touch: boolean; save: SaveSystem; settings: Settings; preset: Preset; auto: QualityName; pipe: Pipeline; plan: CityPlan; phys: PhysicsWorld; world: World; profile: Profile | null }) {
+  private constructor(o: { canvas: HTMLCanvasElement; touch: boolean; save: SaveSystem; settings: Settings; preset: Preset; auto: QualityName; pipe: Pipeline; plan: CityPlan; phys: PhysicsWorld; world: World; profile: Profile | null; map: MapDoc | null }) {
+    this.map = o.map;
     this.touch = o.touch;
     this.save = o.save;
     this.settings = o.settings;
@@ -766,6 +774,11 @@ export class Game {
     else if (this.combat.focus >= 100 && this.enemies.engaged > 0) say('focus', t ? 'Сосредоточенность полна: рядом с врагом нажмите «ДЕЙСТВИЕ» для добивания' : `Сосредоточенность полна: рядом с врагом нажмите [${keyLabel(k.interact)}] для добивания`);
     else if (this.enemies.engaged > 2 && this.web.silk > 3) say('whirl', t ? 'Удержание «ВЫСТРЕЛ» — вихрь: опутывает всех вокруг' : `Удержание [${keyLabel(k.special)}] — вихрь: опутывает всех вокруг`);
   }
+
+  /** Документ карты, из которого собран город (null — процедурная генерация). */
+  readonly map: MapDoc | null;
+  /** Причина, по которой карта из файла не загрузилась (для диагностики). */
+  mapFallback: string | null = null;
 
   /** Замер FPS. Разрешение и пресет здесь не меняются: их задаёт пользователь. */
   private adapt(raw: number) {

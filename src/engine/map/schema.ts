@@ -33,6 +33,8 @@ export interface MapMetadata {
 }
 
 export interface MapWorld {
+  /** Размеры сетки улиц: число ячеек по X и Z (для проверки дорог). */
+  grid?: { cols: number; rows: number };
   bounds: RectData;
   river: RectData;
   park: RectData;
