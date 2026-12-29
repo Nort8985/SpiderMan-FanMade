@@ -69,7 +69,7 @@ class GameUpdater(private val ctx: Context) {
         Thread {
             try {
                 val gameBytes = fetch(GAME_URL, tmp, 0f, 0.8f, "Скачивание игры", onProgress)
-                if (gameBytes < 0) { onDone(false, "Сервер ответил ${-gameBytes} — проверьте интернет", false); return@Thread }
+                if (gameBytes < 0) { onDone(false, "Не удалось скачать игру: сервер ответил ${-gameBytes} — проверьте интернет", false); return@Thread }
                 if (tmp.length() < MIN_BYTES) {
                     tmp.delete()
                     onDone(false, "Файл игры пришёл неполным — попробуйте позже", false)
