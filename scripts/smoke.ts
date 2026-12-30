@@ -1999,7 +1999,7 @@ test('APK: карта обновляется вместе с игрой (обн�
   assert.ok(!ignore[1].includes("'public/**'"), 'android.yml всё ещё игнорирует изменения public/ — APK не пересоберётся после публикации карты');
 });
 
-test('иконка игры — постер: PNG в странице и адаптивная иконка APK', () => {
+test('иконка игры — маска паука: PNG в странице и адаптивная иконка APK', () => {
   const html = readFileSync('index.html', 'utf8');
   // Иконка вшита в страницу, а не лежит рядом: иначе сломается «игра — один файл».
   const icon = /rel="icon" type="image\/png" sizes="128x128" href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(html);

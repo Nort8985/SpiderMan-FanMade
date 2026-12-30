@@ -2,4 +2,6 @@
 <resources>
     <color name="ink">#14101F</color>
     <color name="amber">#FFA62B</color>
+    <!-- Фон иконки: белый, как на исходной картинке маски. -->
+    <color name="icon_bg">#FFFFFF</color>
 </resources>
