@@ -130,3 +130,13 @@ dialog textarea{height:46vh;margin-top:6px}
 .issue.warning{border-left-color:#c8a04a}
 .issue .link{background:none;border:0;padding:0;min-height:0;color:#8fb4ff;font-size:12px;font-weight:500;text-decoration:underline;cursor:pointer}
 .wide-btn{width:100%;margin-top:8px;min-height:32px;font-size:12px;font-weight:500;color:#c9d2e0}
+
+/* Префабы */
+#prefabList{width:100%;min-height:32px;font-size:12px}
+.prefab-actions{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:6px}
+.prefab-actions button{min-height:30px;padding:4px 6px;font-size:12px}
+.prefab-info{font-size:11px;color:var(--muted);margin-top:6px;min-height:1.2em;line-height:1.4}
+.maps-list{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:50vh;overflow:auto}
+.maps-list button{justify-content:space-between;min-height:38px;text-align:left;font-weight:500}
+.maps-list button small{color:var(--muted);font-size:11px;margin-left:8px}
+.maps-list button.cur{border-color:#9c7945;color:var(--gold)}

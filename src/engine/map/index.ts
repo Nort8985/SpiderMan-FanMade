@@ -5,4 +5,6 @@ export * from './serialize';
 export * from './validate';
 export * from './edit';
 export * from './bridge';
+export * from './prefab';
+export * from './prefabs';
 export { exportCityPlan } from './cityExport';

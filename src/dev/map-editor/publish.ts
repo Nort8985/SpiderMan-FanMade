@@ -7,6 +7,11 @@ export interface PublishConfig {
   path: string;
   /** Коммитить в ветку main (иначе — только показать план). */
   dryRun?: boolean;
+  /**
+   * Если файл уже есть в репозитории — не падать с 409, а перечитать его sha и повторить.
+   * Нужно, когда в main только что публиковали карту (или её правили вручную).
+   */
+  retryOnConflict?: boolean;
 }
 
 export const DEFAULT_PUBLISH: PublishConfig = {
@@ -15,6 +20,13 @@ export const DEFAULT_PUBLISH: PublishConfig = {
   branch: 'main',
   path: 'public/meridian.map.json',
 };
+
+/** Куда публикуется карта проекта: своя карта — в public/maps/<id>.map.json, Меридиан — в public/meridian.map.json. */
+export function publishPathFor(mapId: string | null | undefined): string {
+  if (!mapId || mapId === 'meridian' || mapId === 'file' || mapId === 'draft') return DEFAULT_PUBLISH.path;
+  const safe = mapId.replace(/[^A-Za-z0-9_-]/g, '');
+  return safe ? `public/maps/${safe}.map.json` : DEFAULT_PUBLISH.path;
+}
 
 const API = 'https://api.github.com';
 
@@ -93,9 +105,18 @@ export async function publishMap(text: string, cfg: PublishConfig, token: string
       branch: cfg.branch,
       ...(cur.sha ? { sha: cur.sha } : {}),
     };
-    const res = await fetch(`${API}/repos/${cfg.owner}/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`, {
+    let res = await fetch(`${API}/repos/${cfg.owner}/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`, {
       method: 'PUT', headers: headers(token), body: JSON.stringify(body),
     });
+    if (res.status === 409 && cfg.retryOnConflict) {
+      // Файл в репозитории изменился между чтением и записью: перечитываем sha и пробуем ещё раз.
+      const again = await getFileSha(cfg, token);
+      if (again.sha && again.sha !== cur.sha) {
+        res = await fetch(`${API}/repos/${cfg.owner}/${cfg.repo}/contents/${encodeURIComponent(cfg.path)}`, {
+          method: 'PUT', headers: headers(token), body: JSON.stringify({ ...body, sha: again.sha }),
+        });
+      }
+    }
     if (res.status === 401) return { ok: false, message: 'Токен не подошёл (401). Проверьте, что он действующий и с правом Contents: read/write' };
     if (res.status === 403) return { ok: false, message: 'Нет прав (403). Нужно право Contents: read/write на репозиторий' };
     if (res.status === 409) return { ok: false, message: 'Файл в репозитории успел измениться (409) — повторите отправку' };

@@ -10,6 +10,7 @@ import { Choice, Sheet, Slider, SpiderMark, ThreadItem, ThreadMenu, Toggle } fro
 import { AppTab } from './AppTab';
 import { hasShell } from './shell';
 import { ui, useUi } from './store';
+import { fetchMapList, type MapEntry } from '../game/world/MapLoader';
 
 function useEsc(fn: () => void) {
   useEffect(() => {
@@ -182,6 +183,7 @@ export function SettingsScreen({ game }: { game: Game }) {
   const back = useUi((s) => s.back);
   const [tab, setTab] = useState<Tab>('graphics');
   const [bind, setBind] = useState<Action | null>(null);
+  const [maps, setMaps] = useState<MapEntry[]>([]);
   const s = game.settings;
   const close = () => {
     game.audio.play('uiBack');
@@ -192,6 +194,13 @@ export function SettingsScreen({ game }: { game: Game }) {
     f();
     game.applySettings();
   };
+
+  // Список карт проекта (public/maps/index.json) — для выбора карты города в настройках.
+  useEffect(() => {
+    let live = true;
+    void fetchMapList().then((list) => { if (live) setMaps(list); });
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     if (!bind) return;
@@ -287,6 +296,21 @@ export function SettingsScreen({ game }: { game: Game }) {
           <p className="-mt-2 px-1 text-sm text-silk/60">Меняется на лету: здоровье героя и урон врагов пересчитываются сразу.</p>
           <Slider label="Длина суток" value={s.gameplay.dayMinutes} min={6} max={60} step={2} format={(v) => `${v} мин`} onChange={(v) => upd(() => (s.gameplay.dayMinutes = v))} />
           <Toggle label="Подсказки" value={s.gameplay.hints} onChange={(v) => upd(() => (s.gameplay.hints = v))} />
+          <Choice
+            label="Карта города"
+            value={s.gameplay.mapSource}
+            options={[['auto', 'Авто'], ['file', 'Из файла'], ['procedural', 'Генерация']]}
+            onChange={(v) => upd(() => (s.gameplay.mapSource = v))}
+          />
+          {maps.length > 0 && (
+            <Choice
+              label="Карта проекта"
+              value={s.gameplay.mapId || 'meridian'}
+              options={[['meridian', 'Меридиан'], ...maps.filter((m) => m.id !== 'meridian').map((m) => [m.id, m.name] as [string, string])]}
+              onChange={(v) => upd(() => { s.gameplay.mapId = v === 'meridian' ? '' : v; })}
+            />
+          )}
+          <p className="-mt-2 px-1 text-sm text-silk/60">Карта выбирается при запуске игры: после смены перезапустите игру или начните новую.</p>
         </div>
       )}
       {tab === 'keys' && (

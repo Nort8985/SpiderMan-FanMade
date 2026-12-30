@@ -96,7 +96,7 @@ export interface Settings {
     keys: Record<Action, string>;
   };
   audio: { master: number; music: number; sfx: number; ambience: number };
-  gameplay: { hints: boolean; dayMinutes: number; difficulty: Difficulty; mapSource: 'auto' | 'procedural' | 'file' };
+  gameplay: { hints: boolean; dayMinutes: number; difficulty: Difficulty; mapSource: 'auto' | 'procedural' | 'file'; mapId: string };
 }
 
 export function defaultSettings(touch: boolean): Settings {
@@ -116,7 +116,7 @@ export function defaultSettings(touch: boolean): Settings {
       keys: { ...DEFAULT_KEYS },
     },
     audio: { master: 0.8, music: 0.55, sfx: 0.9, ambience: 0.6 },
-    gameplay: { hints: true, dayMinutes: 24, difficulty: 'normal', mapSource: 'auto' },
+    gameplay: { hints: true, dayMinutes: 24, difficulty: 'normal', mapSource: 'auto', mapId: '' },
   };
 }
 
@@ -154,6 +154,7 @@ function sanitize(s: Settings): Settings {
   p.dayMinutes = num(p.dayMinutes, 4, 120, 24);
   if (!DIFFICULTIES.includes(p.difficulty)) p.difficulty = 'normal';
   if (!['auto', 'procedural', 'file'].includes(p.mapSource)) p.mapSource = 'auto';
+  p.mapId = typeof p.mapId === 'string' ? p.mapId.slice(0, 60) : '';
   return s;
 }
 

@@ -28,6 +28,7 @@ export function applyPatch(doc: MapDoc, patch: EntityPatch, reverse = false): vo
 /** Шаг истории: либо правка одной сущности, либо снимок всего документа (импорт, новая карта, метаданные). */
 export type HistoryEntry =
   | { kind: 'patch'; patch: EntityPatch }
+  | { kind: 'batch'; patches: EntityPatch[]; label: string }
   | { kind: 'snapshot'; before: MapDoc; after: MapDoc; label: string };
 
 /** История изменений карты: стек патчей и снимков, отмена и повтор. */
@@ -54,6 +55,12 @@ export class MapHistory {
     this.push({ kind: 'snapshot', before, after, label });
   }
 
+  /** Записывает группу патчей как один шаг истории (например, вставка префаба). */
+  recordBatch(patches: EntityPatch[], label = 'вставка префаба'): void {
+    if (!patches.length) return;
+    this.push({ kind: 'batch', patches, label });
+  }
+
   private push(entry: HistoryEntry): void {
     this.past.push(entry);
     if (this.past.length > this.limit) this.past.shift();
@@ -71,7 +78,8 @@ export class MapHistory {
   /** Последний шаг без применения — для подсказки «Отменить: …». */
   peekUndoLabel(): string | null {
     const e = this.past[this.past.length - 1];
-    return e ? (e.kind === 'snapshot' ? e.label : 'правка объекта') : null;
+    if (!e) return null;
+    return e.kind === 'patch' ? 'правка объекта' : e.label;
   }
 
   private apply(doc: MapDoc, dir: 'undo' | 'redo'): EntityPatch | null {
@@ -82,6 +90,12 @@ export class MapHistory {
     to.push(entry);
     if (entry.kind === 'snapshot') {
       replaceDocInPlace(doc, dir === 'undo' ? entry.before : entry.after);
+      return null;
+    }
+    if (entry.kind === 'batch') {
+      // Откат — в обратном порядке, повтор — в прямом.
+      const list = dir === 'undo' ? [...entry.patches].reverse() : entry.patches;
+      for (const p of list) applyPatch(doc, p, dir === 'undo');
       return null;
     }
     applyPatch(doc, entry.patch, dir === 'undo');

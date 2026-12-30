@@ -6,6 +6,36 @@ import type { Settings } from '../core/Settings';
 
 export type MapSource = 'auto' | 'procedural' | 'file';
 
+/** Запись списка карт проекта: public/maps/index.json. */
+export interface MapEntry {
+  id: string;
+  name: string;
+  /** Имя файла внутри public/maps/. */
+  file: string;
+  description?: string;
+}
+
+/** Где лежит список карт проекта (относительно base="./" — сайт, подпапка Pages, APK). */
+export const MAPS_INDEX = 'maps/index.json';
+
+/** Читает список карт проекта. Нет файла или он битый — пустой список, без исключения. */
+export async function fetchMapList(timeoutMs = 6000): Promise<MapEntry[]> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(MAPS_INDEX, { signal: controller.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { maps?: unknown };
+    const list = Array.isArray(data.maps) ? data.maps : [];
+    return list.filter((m): m is MapEntry =>
+      !!m && typeof m === 'object' && typeof (m as MapEntry).id === 'string' && typeof (m as MapEntry).name === 'string'
+      && typeof (m as MapEntry).file === 'string' && !/[\\/]/.test((m as MapEntry).file) && (m as MapEntry).file.endsWith('.json'));
+  } catch {
+    return [];
+  }
+}
+
 /** Черновик карты из редактора (`map.html`) лежит в IndexedDB под этим именем. */
 export const MAP_DRAFT_DB = 'spider-map-editor';
 export const MAP_DRAFT_KEY = 'draft';
@@ -107,7 +137,26 @@ export async function loadGameMap(settings: Settings, _touch: boolean, query?: U
   const source: MapSource = asked === 'file' ? 'file' : (settings.gameplay.mapSource ?? 'auto');
   if (source === 'procedural') return procedural;
 
-  const path = asked && asked !== 'file' && asked !== 'auto' ? asked : MAP_FILE;
+  // ?map=<id из списка карт> или настройка «Карта проекта» (mapId): берём файл из public/maps/.
+  const wanted = asked && asked !== 'file' && asked !== 'auto' ? asked : '';
+  const chosenId = wanted || settings.gameplay.mapId || '';
+  if (chosenId && chosenId !== 'meridian' && chosenId !== 'file') {
+    const list = await fetchMapList();
+    const entry = list.find((m) => m.id === chosenId);
+    if (entry) {
+      const path = 'maps/' + entry.file;
+      const fromList = await fetchMapDoc(path);
+      if (fromList.doc && isCity(fromList.doc)) return { doc: fromList.doc, origin: 'file', name: entry.name || fromList.doc.metadata.name };
+      if (fromList.doc && wanted) throw new Error(`Карта «${entry.name}» не подходит для игры: в ней нет улиц и кварталов города`);
+      if (wanted) throw new Error(`Не удалось загрузить карту «${entry.name}» (${path}): ${fromList.error ?? 'файл не найден'}`);
+      // Настройка указывает на карту, которой нет: тихий откат на Меридиан с причиной.
+      return { doc: null, origin: 'procedural', name: 'Процедурный город', fallback: `карта «${entry.name}» недоступна: ${fromList.error ?? 'файл не найден'}` };
+    }
+    // Не нашли в списке: «bad.map.json» — это путь к файлу (старое поведение), «missing» — id карты.
+    if (wanted && !wanted.endsWith('.json')) throw new Error(`Карта «${chosenId}» не найдена в списке карт (maps/index.json)`);
+    if (!wanted) return { doc: null, origin: 'procedural', name: 'Процедурный город', fallback: `карта «${chosenId}» не найдена в списке карт` };
+  }
+  const path = wanted && wanted !== 'meridian' ? wanted : MAP_FILE;
   const loaded = await fetchMapDoc(path);
   if (loaded.doc) return { doc: loaded.doc, origin: 'file', name: loaded.doc.metadata.name };
   if (asked === 'file') {

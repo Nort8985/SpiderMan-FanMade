@@ -1,7 +1,8 @@
 import type { MapDoc, MapEntity, MapKind } from '../../engine/map';
 import {
   MapSceneBridge, addWithPatch, cloneDoc, cloneEntity, defaultEntity, duplicateWithPatch,
-  removeWithPatch, replaceDocInPlace, type EntityPatch, type MapHistory, type MapIndex,
+  insertPrefabWithPatches, makePrefab, removeWithPatch, replaceDocInPlace,
+  type EntityPatch, type MapHistory, type MapIndex, type Prefab, type PrefabPatch,
 } from '../../engine/map';
 import { syncDerivedData } from './visual';
 
@@ -25,6 +26,10 @@ export interface EditorApi {
   editMeta(mutate: (meta: MapDoc['metadata']) => void): void;
   /** Сцена ядра движка, синхронизированная с документом карты. */
   scene(): MapSceneBridge;
+  /** Вставляет префаб в точку (или рядом с выбранным/в центр обзора). Отмена убирает все его объекты. */
+  insertPrefab(prefab: Prefab, at?: { x: number; y: number; z: number }): MapEntity[];
+  /** Собирает префаб из выделенных сущностей (по умолчанию — из выбранной). */
+  prefabFromSelection(id?: string | null): Prefab | null;
   /**
    * Добавляет объект: у земли, рядом с выбранным или на поверхности под курсором
    * (at — точка сцены, например крыша здания из «привязать к крыше»).
@@ -219,12 +224,40 @@ export function createEditor(
       record(patch);
     },
 
+    insertPrefab(prefab, at) {
+      if (!prefab.entities.length) return [];
+      const base = stage.placePoint();
+      const near = stage.selectedPosition();
+      const point = at ?? (near ? { x: near.x + 16, y: 0, z: near.z + 16 } : base);
+      // В префабе id — образцы; при вставке берём следующие свободные номера (building-1580, а не building-1).
+      const res: PrefabPatch = insertPrefabWithPatches(doc, prefab, point);
+      index.reindexFrom(doc, doc.entities.length - res.entities.length);
+      for (const patch of res.patches) bridge.applyToScene(doc, patch);
+      for (const kind of new Set(res.entities.map((e) => e.kind))) stage.rebuild(kind);
+      history.recordBatch(res.patches, `вставка: ${prefab.name}`);
+      const first = res.entities[0] ?? null;
+      select(first ? first.id : null);
+      onDirty();
+      ui.renderStatus();
+      ui.renderTree();
+      ui.renderInspector();
+      return res.entities;
+    },
+
+    prefabFromSelection(id) {
+      const target = id ?? selected;
+      const e = entity(target);
+      if (!e) return null;
+      const name = e.name || e.id;
+      return makePrefab(`user-${Date.now().toString(36)}`, `Мой префаб: ${name}`, [e], 'Собран из выделенного объекта');
+    },
+
     undo() {
       const before = history.undoCount;
       const patch = history.undo(doc);
       if (history.undoCount === before) return;
       if (patch) { index.reindexFrom(doc, patch.index); bridge.applyToScene(doc, patch, true); }
-      else syncBridge();
+      else { index.rebuild(doc); syncBridge(); }
       if (selected && !entity(selected)) selected = null;
       stage.rebuild();
       stage.select(selected);
@@ -239,7 +272,7 @@ export function createEditor(
       const patch = history.redo(doc);
       if (history.undoCount === before) return;
       if (patch) { index.reindexFrom(doc, patch.index); bridge.applyToScene(doc, patch, false); }
-      else syncBridge();
+      else { index.rebuild(doc); syncBridge(); }
       if (selected && !entity(selected)) selected = null;
       stage.rebuild();
       stage.select(selected);

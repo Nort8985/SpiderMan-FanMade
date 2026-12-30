@@ -7,7 +7,7 @@
  * расширения в импортах игры. Ничего не собирается и не пишется на диск.)
  */
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { clamp, damp, easeInOut, hash01, lerp, RNG, saturate, smoothstep, TAU, wrapAngle } from '../src/game/core/math';
 import { DIFFICULTY, defaultSettings, keyLabel, mergeSettings, type Difficulty } from '../src/game/core/Settings';
@@ -35,19 +35,21 @@ import { Component, Engine, Entity, EventBus as EngineBus, Scene, System, quatFr
 import { addEntity, createEmptyDoc, entitiesOfKind, exportCityPlan, findEntity, makeEntity, mapByteLength, nextId, parseMap, removeEntity, serializeMap, summarize, upsertEntity, validateMap, MAP_FORMAT, MapHistory, MapIndex, MapSceneBridge, MapNode, mapToScene, addWithPatch, removeWithPatch, duplicateWithPatch, updateWithPatch, applyPatch, defaultEntity, mutateEntity, KIND_PREFIX, KIND_LAYER, cloneEntity } from '../src/engine/map';
 import { lintMap, lintEntity, issueCounts, issuesById } from '../src/dev/map-editor/lint';
 import { createEditor } from '../src/dev/map-editor/editor';
+import { builtinPrefabs, findPrefab, insertPrefab, insertPrefabWithPatches, makePrefab, shiftEntity, validatePrefab, clonePrefab } from '../src/engine/map';
 import { cloneDoc, replaceDocInPlace } from '../src/engine/map';
 import { visualOf, outlineOf, propBox, syncDerivedData, KIND_ORDER, KIND_LABEL, KIND_DOT, DEFAULT_HIDDEN, MARKER_KINDS } from '../src/dev/map-editor/visual';
-import { blobSha, DEFAULT_PUBLISH, publishMap, toBase64 } from '../src/dev/map-editor/publish';
+import { blobSha, DEFAULT_PUBLISH, publishMap, publishPathFor, toBase64 } from '../src/dev/map-editor/publish';
 
 
 let failed = 0;
 let passed = 0;
 const failures: string[] = [];
 
-function test(name: string, fn: () => void) {
+async function test(name: string, fn: () => unknown): Promise<void> {
   const t0 = performance.now();
   try {
-    fn();
+    // Ждём и синхронный, и асинхронный тест: общий fetch и глобальные объекты не перекрываются.
+    await fn();
     passed++;
     const ms = performance.now() - t0;
     console.log(`  ✓ ${name}${ms > 250 ? `  (${Math.round(ms)} мс)` : ''}`);
@@ -57,6 +59,11 @@ function test(name: string, fn: () => void) {
     failures.push(`${name}: ${msg}`);
     console.log(`  ✗ ${name}\n      ${msg.split('\n').slice(0, 4).join('\n      ')}`);
   }
+}
+
+/** Ждёт завершения всех обещаний, запущенных тестами (микрозадачи и таймеры). */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
 const group = (title: string) => console.log(`\n${title}`);
@@ -83,7 +90,7 @@ function scanFinite(value: unknown, path = '', depth = 0): string | null {
 // ───────────────────────────── математика ─────────────────────────────
 group('Математика (src/game/core/math.ts)');
 
-test('clamp, saturate, lerp держат границы', () => {
+await test('clamp, saturate, lerp держат границы', () => {
   assert.equal(clamp(5, 0, 1), 1);
   assert.equal(clamp(-5, 0, 1), 0);
   assert.equal(saturate(2), 1);
@@ -93,13 +100,13 @@ test('clamp, saturate, lerp держат границы', () => {
   assert.equal(easeInOut(0.5), 0.5);
 });
 
-test('damp стремится к цели и не перелетает', () => {
+await test('damp стремится к цели и не перелетает', () => {
   let v = 0;
   for (let i = 0; i < 200; i++) v = damp(v, 10, 8, 1 / 60);
   assert.ok(v > 9.9 && v <= 10.0001, `damp ушёл в ${v}`);
 });
 
-test('wrapAngle складывает углы в −π…π', () => {
+await test('wrapAngle складывает углы в −π…π', () => {
   for (const a of [-7, -3.5, 0, 3.5, 7, 100]) {
     const w = wrapAngle(a);
     assert.ok(w >= -Math.PI - 1e-9 && w <= Math.PI + 1e-9, `wrapAngle(${a}) = ${w}`);
@@ -107,7 +114,7 @@ test('wrapAngle складывает углы в −π…π', () => {
   assert.ok(Math.abs(wrapAngle(TAU + 0.2) - 0.2) < 1e-9);
 });
 
-test('RNG детерминирован и не выходит за диапазон', () => {
+await test('RNG детерминирован и не выходит за диапазон', () => {
   const a = new RNG(42);
   const b = new RNG(42);
   for (let i = 0; i < 500; i++) {
@@ -125,7 +132,7 @@ test('RNG детерминирован и не выходит за диапаз�
   assert.notEqual(new RNG(1).next(), new RNG(2).next(), 'разные seed дали одно число');
 });
 
-test('RNG.pick и chance честно распределяют', () => {
+await test('RNG.pick и chance честно распределяют', () => {
   const r = new RNG(7);
   const items = ['a', 'b', 'c'];
   const hits: Record<string, number> = { a: 0, b: 0, c: 0 };
@@ -140,7 +147,7 @@ test('RNG.pick и chance честно распределяют', () => {
   assert.ok(yes > 800 && yes < 1200, `chance(0.25) сработал ${yes} раз из 4000`);
 });
 
-test('hash01 даёт разные значения и лежит в [0, 1)', () => {
+await test('hash01 даёт разные значения и лежит в [0, 1)', () => {
   const seen = new Set<number>();
   for (let x = -20; x < 20; x++) for (let y = -20; y < 20; y += 7) {
     const h = hash01(x, y);
@@ -153,7 +160,7 @@ test('hash01 даёт разные значения и лежит в [0, 1)', ()
 // ───────────────────────────── настройки ─────────────────────────────
 group('Настройки (src/game/core/Settings.ts)');
 
-test('defaultSettings заполняет все группы и не зависит от платформы по форме', () => {
+await test('defaultSettings заполняет все группы и не зависит от платформы по форме', () => {
   const desk = defaultSettings(false);
   const touch = defaultSettings(true);
   for (const s of [desk, touch]) {
@@ -164,7 +171,7 @@ test('defaultSettings заполняет все группы и не завис�
   assert.ok(desk.controls.buttonScale > 0);
 });
 
-test('mergeSettings переживает мусор в сохранении', () => {
+await test('mergeSettings переживает мусор в сохранении', () => {
   const base = defaultSettings(false);
   const junk = [null, undefined, 0, 'строка', [], { graphics: null }, { graphics: { quality: 'нет такого' } }, { controls: { keys: 'x' } }];
   for (const j of junk) {
@@ -183,7 +190,7 @@ test('mergeSettings переживает мусор в сохранении', ()
   assert.ok(clamped.gameplay.dayMinutes <= 120, 'длина суток не ограничена');
 });
 
-test('mergeSettings сохраняет валидные пользовательские значения', () => {
+await test('mergeSettings сохраняет валидные пользовательские значения', () => {
   const base = defaultSettings(false);
   const merged = mergeSettings(base, { graphics: { quality: 'low', bloom: false }, audio: { master: 0.25 }, gameplay: { dayMinutes: 12 } });
   assert.equal(merged.graphics.quality, 'low');
@@ -194,7 +201,7 @@ test('mergeSettings сохраняет валидные пользователь
   assert.equal(merged.graphics.speedFx, base.graphics.speedFx);
 });
 
-test('разрешение: окно, готовые ширины и своя ширина', () => {
+await test('разрешение: окно, готовые ширины и своя ширина', () => {
   assert.deepEqual(resolutionOptions(1920).map(([id]) => id), ['native', '1280', '1600', '1920', 'custom']);
   assert.equal(resolutionValue(0, 3840), 'native');
   assert.equal(resolutionValue(1920, 3840), '1920');
@@ -210,14 +217,14 @@ test('разрешение: окно, готовые ширины и своя ш
   assert.equal(customResolution(999, 320), 320);
 });
 
-test('keyLabel понятен для клавиш и мыши', () => {
+await test('keyLabel понятен для клавиш и мыши', () => {
   assert.equal(keyLabel('Space').toLowerCase(), 'пробел');
   assert.equal(keyLabel('Mouse0'), 'ЛКМ');
   assert.ok(keyLabel('KeyW').length > 0);
   assert.ok(keyLabel('НетТакойКлавиши').length > 0, 'неизвестная клавиша должна давать хоть что-то');
 });
 
-test('сложности объявлены и враги крепче с ростом сложности', () => {
+await test('сложности объявлены и враги крепче с ростом сложности', () => {
   const order: Difficulty[] = ['easy', 'normal', 'hard'];
   for (const d of order) assert.ok(DIFFICULTY[d], `нет сложности ${d}`);
   for (let i = 1; i < order.length; i++) {
@@ -229,7 +236,7 @@ test('сложности объявлены и враги крепче с рос
 // ───────────────────────────── качество ─────────────────────────────
 group('Пресеты качества (src/game/render/Quality.ts)');
 
-test('пресеты растут по крутости без провалов', () => {
+await test('пресеты растут по крутости без провалов', () => {
   const order = ['low', 'medium', 'high', 'ultra'] as const;
   const fields = ['dpr', 'crowd', 'traffic', 'particles', 'rain', 'tex', 'detailRange'] as const;
   for (const f of fields) {
@@ -242,7 +249,7 @@ test('пресеты растут по крутости без провалов'
   }
 });
 
-test('телефонный пресет не дороже обычного и кэшируется', () => {
+await test('телефонный пресет не дороже обычного и кэшируется', () => {
   const numeric = ['dpr', 'crowd', 'traffic', 'particles', 'rain', 'tex', 'aniso', 'shadow', 'detailRange'] as const;
   for (const n of ['low', 'medium', 'high', 'ultra'] as const) {
     const base = PRESETS[n];
@@ -254,7 +261,7 @@ test('телефонный пресет не дороже обычного и к
   }
 });
 
-test('detectQuality узнаёт программный рендер и слабые телефоны', () => {
+await test('detectQuality узнаёт программный рендер и слабые телефоны', () => {
   const gl = (name: string) => ({ RENDERER: 1, getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 2 }), getParameter: () => name }) as unknown as WebGL2RenderingContext;
   const nav = (mem: number, cores: number) => {
     Object.defineProperty(globalThis, 'navigator', { value: { deviceMemory: mem, hardwareConcurrency: cores }, configurable: true });
@@ -274,7 +281,7 @@ group('Генерация города (src/game/world/CityPlan.ts)');
 
 const plan = new CityPlan();
 
-test('город собирается и заполнен', () => {
+await test('город собирается и заполнен', () => {
   assert.ok(plan.blocks.length > 40, `кварталов всего ${plan.blocks.length}`);
   assert.ok(plan.roadsX.length > 1 && plan.roadsZ.length > 1, 'нет сетки улиц');
   assert.ok(plan.volumes.length > 100, `объёмов ${plan.volumes.length}`);
@@ -283,7 +290,7 @@ test('город собирается и заполнен', () => {
   assert.ok(plan.perches.length > 0 && plan.patches.length > 0, 'нет точек опоры или заплаток земли');
 });
 
-test('в плане нет NaN и бесконечностей', () => {
+await test('в плане нет NaN и бесконечностей', () => {
   for (const key of ['roadsX', 'roadsZ', 'blocks', 'bridges', 'volumes', 'boxes', 'props', 'signs', 'perches', 'roofs', 'patches'] as const) {
     const bad = scanFinite(plan[key], key);
     assert.equal(bad, null, `плохое число: ${bad}`);
@@ -292,7 +299,7 @@ test('в плане нет NaN и бесконечностей', () => {
   assert.equal(scanFinite(plan.rail, 'rail'), null, 'плохая эстакада');
 });
 
-test('город одинаков при каждом запуске (сид фиксирован)', () => {
+await test('город одинаков при каждом запуске (сид фиксирован)', () => {
   const again = new CityPlan();
   assert.equal(again.blocks.length, plan.blocks.length);
   assert.deepEqual(again.blocks[0].rect, plan.blocks[0].rect);
@@ -300,7 +307,7 @@ test('город одинаков при каждом запуске (сид ф�
   assert.deepEqual(again.roofs.map((r) => r.y), plan.roofs.map((r) => r.y));
 });
 
-test('кварталы лежат внутри мира и не вывернуты наизнанку', () => {
+await test('кварталы лежат внутри мира и не вывернуты наизнанку', () => {
   const { bounds } = plan;
   for (const b of plan.blocks) {
     assert.ok(b.rect.x1 > b.rect.x0 && b.rect.z1 > b.rect.z0, `квартал ${b.i}:${b.j} пустой`);
@@ -309,12 +316,12 @@ test('кварталы лежат внутри мира и не вывернут
   }
 });
 
-test('районы только из известного списка', () => {
+await test('районы только из известного списка', () => {
   const known = new Set(['core', 'office', 'living', 'old', 'port', 'park', 'plaza', 'site', 'river']);
   for (const b of plan.blocks) assert.ok(known.has(b.district), `неизвестный район ${b.district}`);
 });
 
-test('здания стоят на земле и не ниже нуля', () => {
+await test('здания стоят на земле и не ниже нуля', () => {
   for (const v of plan.volumes) {
     assert.ok(v.h > 0, `объём нулевой высоты в ${v.x},${v.z}`);
     assert.ok(v.w > 0 && v.d > 0, `объём нулевой площади в ${v.x},${v.z}`);
@@ -322,7 +329,7 @@ test('здания стоят на земле и не ниже нуля', () => 
   }
 });
 
-test('крыши выше улицы, а «открытые» — пригодны для приземления', () => {
+await test('крыши выше улицы, а «открытые» — пригодны для приземления', () => {
   for (const r of plan.roofs) {
     assert.ok(r.y > 0, `крыша на земле в ${r.x},${r.z}`);
     assert.ok(r.w > 0 && r.d > 0, `крыша без площади в ${r.x},${r.z}`);
@@ -331,7 +338,7 @@ test('крыши выше улицы, а «открытые» — пригодн
   assert.ok(roomy > 20, `пригодных для приземления крыш всего ${roomy}`);
 });
 
-test('река и вода согласованы', () => {
+await test('река и вода согласованы', () => {
   const r = plan.river;
   assert.ok(r.x1 > r.x0 && r.z1 > r.z0, 'пустая река');
   assert.equal(plan.isWater((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2), true, 'в середине реки нет воды');
@@ -340,7 +347,7 @@ test('река и вода согласованы', () => {
   assert.equal(plan.isWater((park.x0 + park.x1) / 2, (park.z0 + park.z1) / 2), false, 'парк залит водой');
 });
 
-test('предметы на земле/крышах, а не в воздухе', () => {
+await test('предметы на земле/крышах, а не в воздухе', () => {
   let top = 0;
   for (const p of plan.props) top = Math.max(top, p.y);
   assert.ok(top > 0, 'все предметы на нулевой высоте');
@@ -351,7 +358,7 @@ group('Поле высот и эстакада (src/game/world/CityField.ts, Cit
 
 const field = new CityField(plan, 512);
 
-test('высоты города совпадают с крышами, а улицы — на нуле', () => {
+await test('высоты города совпадают с крышами, а улицы — на нуле', () => {
   const roadX = plan.roadsX[3].c, roadZ = plan.roadsZ[3].c;
   assert.equal(field.heightAt(roadX, roadZ), 0, 'на перекрёстке стоит здание');
   let checked = 0;
@@ -365,7 +372,7 @@ test('высоты города совпадают с крышами, а ули�
   assert.ok(checked > 10, `крыш проверено всего ${checked}`);
 });
 
-test('карта высот без дыр: ни NaN, ни отрицательных значений', () => {
+await test('карта высот без дыр: ни NaN, ни отрицательных значений', () => {
   let max = 0;
   for (let i = 0; i < field.heights.length; i++) {
     const h = field.heights[i];
@@ -376,7 +383,7 @@ test('карта высот без дыр: ни NaN, ни отрицательн
   assert.equal(field.heightAt(10 ** 5, 10 ** 5), 0, 'за пределами мира должно быть ровно');
 });
 
-test('эстакада метро: опоры в створе и по порядку', () => {
+await test('эстакада метро: опоры в створе и по порядку', () => {
   const pillars = railPillars(plan);
   assert.ok(pillars.length > 4, `опор всего ${pillars.length}`);
   for (let i = 0; i < pillars.length; i++) {
@@ -385,7 +392,7 @@ test('эстакада метро: опоры в створе и по поряд
   }
 });
 
-test('провисание троса и арка моста симметричны', () => {
+await test('провисание троса и арка моста симметричны', () => {
   for (const b of plan.bridges) {
     const mid = cableY(b, 0.5);
     assert.ok(Number.isFinite(mid), 'середина троса не число');
@@ -410,7 +417,7 @@ group('Задания и места (src/game/missions/content.ts)');
 const places = new Places(plan);
 const story = storyMissions(places);
 
-test('точка старта стоит на подходящей крыше', () => {
+await test('точка старта стоит на подходящей крыше', () => {
   assert.ok(places.spawn, 'нет крыши для старта');
   assert.ok(places.spawn.open, 'старт на закрытой крыше');
   assert.ok(places.spawn.y > 40, `старт слишком низко: ${places.spawn.y}`);
@@ -423,7 +430,7 @@ const ctx = new Proxy({ key: (a: string) => a.toUpperCase(), plan } as Record<st
   get: (target, prop) => (prop in target ? target[prop as string] : () => undefined),
 }) as never;
 
-test('сюжетные задания заполнены и различимы', () => {
+await test('сюжетные задания заполнены и различимы', () => {
   assert.ok(story.length >= 4, `сюжетных заданий всего ${story.length}`);
   const ids = new Set<string>();
   for (const m of story) {
@@ -443,7 +450,7 @@ test('сюжетные задания заполнены и различимы',
   }
 });
 
-test('побочное задание детерминировано по сиду и не стартует в реке', () => {
+await test('побочное задание детерминировано по сиду и не стартует в реке', () => {
   const a = sideMission(places, 777, 3, { x: 0, z: 0 }, []);
   const b = sideMission(places, 777, 3, { x: 0, z: 0 }, []);
   assert.equal(a.id, b.id, 'один сид дал разные задания');
@@ -465,7 +472,7 @@ test('побочное задание детерминировано по сид
 // ───────────────────────────── прогресс ─────────────────────────────
 group('Опыт и улучшения (src/game/missions/Progress.ts)');
 
-test('кривая опыта растёт', () => {
+await test('кривая опыта растёт', () => {
   let prev = 0;
   for (let lvl = 1; lvl <= 60; lvl++) {
     const need = xpFor(lvl);
@@ -475,7 +482,7 @@ test('кривая опыта растёт', () => {
   }
 });
 
-test('новый профиль чистый, а после игры считается сохранением', () => {
+await test('новый профиль чистый, а после игры считается сохранением', () => {
   const p = newProfile();
   assert.equal(p.level, 1);
   assert.equal(p.xp, 0);
@@ -485,7 +492,7 @@ test('новый профиль чистый, а после игры счита�
   assert.equal(hasProgress(p), true);
 });
 
-test('addXp повышает уровень и выдаёт очки', () => {
+await test('addXp повышает уровень и выдаёт очки', () => {
   const bus = new EventBus();
   const pr = new Progress(bus);
   pr.load(null);
@@ -505,7 +512,7 @@ test('addXp повышает уровень и выдаёт очки', () => {
   assert.ok(pr.profile.xp >= 0 && pr.profile.xp < xpFor(pr.profile.level), 'остаток опыта вне диапазона');
 });
 
-test('улучшения покупаются по правилам и не уходят в минус', () => {
+await test('улучшения покупаются по правилам и не уходят в минус', () => {
   const pr = new Progress(new EventBus());
   pr.load(null);
   pr.profile.points = 5;
@@ -531,7 +538,7 @@ test('улучшения покупаются по правилам и не ух
   assert.equal(pr.rank(first.id), first.max, 'улучшение выше максимума');
 });
 
-test('загрузка профиля не ломается от старых сохранений', () => {
+await test('загрузка профиля не ломается от старых сохранений', () => {
   const pr = new Progress(new EventBus());
   for (const junk of [null, {}, { level: 5 }, { stats: null }, { learned: null, offers: null }, { upgrades: { hp: 'много' } }]) {
     pr.load(junk as never);
@@ -544,7 +551,7 @@ test('загрузка профиля не ломается от старых с
 // ───────────────────────────── небо и сбор ─────────────────────────────
 group('Время суток и погода (src/game/world/Sky.ts)');
 
-test('часы не выходят за сутки даже после сохранения с «30:00»', () => {
+await test('часы не выходят за сутки даже после сохранения с «30:00»', () => {
   const sky = new Sky(PRESETS.high);
   const cases: [number, string][] = [[0 / 1, '00:00'], [6, '06:00'], [12.5, '12:30'], [23.9, '23:53'], [24, '00:00'], [30.5, '06:30'], [-26, '22:00']];
   for (const [hour, want] of cases) {
@@ -559,12 +566,12 @@ test('часы не выходят за сутки даже после сохр�
   assert.ok(sky.hour >= 0 && sky.hour < 24, `после update час ${sky.hour}`);
 });
 
-test('каждой погоде есть подпись', () => {
+await test('каждой погоде есть подпись', () => {
   const names: WeatherName[] = ['clear', 'clouds', 'overcast', 'rain', 'fog', 'storm'];
   for (const n of names) assert.ok(WEATHER_LABEL[n] && WEATHER_LABEL[n].length > 2, `нет подписи для ${n}`);
 });
 
-test('коконы разложены по городу и не висят в пустоте', () => {
+await test('коконы разложены по городу и не висят в пустоте', () => {
   const finds = new Collectibles(plan);
   assert.ok(finds.spots.length >= 30, `коконов всего ${finds.spots.length}`);
   const seen = new Set<string>();
@@ -582,7 +589,7 @@ test('коконы разложены по городу и не висят в п
 // ───────────────────────────── костюмы ─────────────────────────────
 group('Костюмы (src/game/character/HeroModel.ts)');
 
-test('доступны только классический костюм и Майлз, старые сохранения совместимы', () => {
+await test('доступны только классический костюм и Майлз, старые сохранения совместимы', () => {
   assert.deepEqual(SUITS.map((s) => s.id), ['classic', 'miles']);
   assert.ok(SUITS.every((s) => s.level === 1));
   assert.equal(newProfile().suit, 'classic');
@@ -631,7 +638,7 @@ for (const { id, name } of SUITS) test(`${name}: модель, текстуры 
 // ───────────────────────────── карта ─────────────────────────────
 group('Движения героя');
 
-test('результат перехода не зависит от того, в какую из поз он записан', () => {
+await test('результат перехода не зависит от того, в какую из поз он записан', () => {
   const a = new Pose(), b = new Pose();
   poseStride(a, 0.7, 6);
   poseSwing(b, 0.35, 2, 'R', 0.7);
@@ -645,7 +652,7 @@ test('результат перехода не зависит от того, в 
   }
 });
 
-test('шаг зациклен, опорная нога касается земли в фазе звука', () => {
+await test('шаг зациклен, опорная нога касается земли в фазе звука', () => {
   const a = new Pose(), b = new Pose(), rig = new Rig();
   for (const speed of [1.7, 3.5, 6.5, 12, 16]) {
     poseStride(a, -1.2, speed);
@@ -659,7 +666,7 @@ test('шаг зациклен, опорная нога касается земл
   }
 });
 
-test('на контакте удары направлены вперёд, вращение заканчивается без скачка', () => {
+await test('на контакте удары направлены вперёд, вращение заканчивается без скачка', () => {
   const p = new Pose(), rig = new Rig();
   for (const [clip, hit, hand] of [['jab', 0.42, BI.hdL], ['cross', 0.44, BI.hdR], ['hook', 0.46, BI.hdL], ['uppercut', 0.48, BI.hdR]] as const) {
     sampleAction(p, clip, hit, hit);
@@ -677,7 +684,7 @@ test('на контакте удары направлены вперёд, вра
   assert.ok(Math.abs(wrapAngle(attackRotation('whirl', 1, 0.3, 1.5))) < 1e-6);
 });
 
-test('повороты костей нормированы во всех клипах, на стене и в полёте', () => {
+await test('повороты костей нормированы во всех клипах, на стене и в полёте', () => {
   const p = new Pose(), rig = new Rig();
   const check = (pose: Pose | Rig) => {
     assert.ok(Number.isFinite(pose.hip.lengthSq()));
@@ -700,7 +707,7 @@ test('повороты костей нормированы во всех кли�
 
 group('Редактор анимаций');
 
-test('текст кнопки «Готово» восстанавливает все движения редактора', () => {
+await test('текст кнопки «Готово» восстанавливает все движения редактора', () => {
   const a = new MotionSample(), b = new MotionSample();
   for (const id of Object.keys(names)) {
     const original = preset(id);
@@ -717,7 +724,7 @@ test('текст кнопки «Готово» восстанавливает в
   }
 });
 
-test('плавный переход, удержание позы и возврат к началу цикла', () => {
+await test('плавный переход, удержание позы и возврат к началу цикла', () => {
   const s = new MotionSample(), d = preset('custom');
   d.keys[0].mm[1] = 0;
   d.keys[1].mm[1] = 1000;
@@ -731,7 +738,7 @@ test('плавный переход, удержание позы и возвра
   assert.equal(s.sample(d, 1).pose.hip.y, 0);
 });
 
-test('импорт отклоняет битый текст, повтор ключа и неизвестные кости', () => {
+await test('импорт отклоняет битый текст, повтор ключа и неизвестные кости', () => {
   const d = preset('run');
   assert.throws(() => parseMotion('не JSON'));
   assert.throws(() => parseMotion(exportMotion(d).replace('"knL":', '"fakeBone":')));
@@ -741,7 +748,7 @@ test('импорт отклоняет битый текст, повтор клю
 
 group('Лазание из редактора (src/game/character/motions.ts)');
 
-test('файл редактора перенесён без изменений: позы, длительность и интерполяция', () => {
+await test('файл редактора перенесён без изменений: позы, длительность и интерполяция', () => {
   const m = MOTIONS.crawl;
   assert.equal(m.format, 'SpiderMotion/1');
   assert.equal(m.target, 'crawl');
@@ -762,7 +769,7 @@ test('файл редактора перенесён без изменений: 
   assert.equal(text, JSON.stringify(m));
 });
 
-test('поза как в редакторе: ключи точные, между ними линейно, шов цикла без скачка', () => {
+await test('поза как в редакторе: ключи точные, между ними линейно, шов цикла без скачка', () => {
   const m = MOTIONS.crawl, s = new MotionSample();
   // Углы после кватернионов приходят как -0, поэтому сравниваем с допуском.
   const near = (at: number, bone: Parameters<typeof angles>[1], want: number[]) => {
@@ -780,7 +787,7 @@ test('поза как в редакторе: ключи точные, между
   assert.ok(end.hip.distanceTo(start.hip) < 1e-9);
 });
 
-test('игра берёт лазание из клипа, поза общая для обоих костюмов', () => {
+await test('игра берёт лазание из клипа, поза общая для обоих костюмов', () => {
   const animator = readFileSync('src/game/character/HeroAnimator.ts', 'utf8');
   assert.ok(animator.includes("import { MOTIONS } from './motions'"));
   assert.ok(animator.includes('this.crawl.sample(clip'));
@@ -792,7 +799,7 @@ test('игра берёт лазание из клипа, поза общая д
 
 group('Заставка (src/game/core/Game.ts)');
 
-test('в главном меню герой сидит на гребне парапета, капсула остаётся на крыше', () => {
+await test('в главном меню герой сидит на гребне парапета, капсула остаётся на крыше', () => {
   const game = readFileSync('src/game/core/Game.ts', 'utf8');
   const anim = readFileSync('src/game/character/HeroAnimator.ts', 'utf8');
   const player = readFileSync('src/game/player/Player.ts', 'utf8');
@@ -805,7 +812,7 @@ test('в главном меню герой сидит на гребне пар�
   assert.ok(/placeSeated\([\s\S]{0,1200}p\.change\('ground'\)/.test(game), 'в меню не задано состояние героя');
 });
 
-test('поза на краю: таз на гребне, колени и ступни за парапетом, руки не проваливаются в него', () => {
+await test('поза на краю: таз на гребне, колени и ступни за парапетом, руки не проваливаются в него', () => {
   const game = readFileSync('src/game/core/Game.ts', 'utf8');
   const pose = new Pose(), rig = new Rig(), perch = new Pose(), ref = new Rig();
   poseSeated(pose, 0);
@@ -827,7 +834,7 @@ test('поза на краю: таз на гребне, колени и ступ
   }
 });
 
-test('герой садится на гребень той же крыши, где стартует игра', () => {
+await test('герой садится на гребень той же крыши, где стартует игра', () => {
   const places = new Places(new CityPlan());
   const { ledge, ledgeNormal: n, spawn } = places;
   const wall = places.plan.boxes.find(b => b.solid && b.y === spawn.y && Math.abs(b.x - ledge.x) < b.w / 2 && Math.abs(b.z - ledge.z) < b.d / 2);
@@ -839,7 +846,7 @@ test('герой садится на гребень той же крыши, гд
 
 group('Карта города (src/ui/cityMap.ts)');
 
-test('карта рисуется без canvas и не зовёт ctx с NaN', () => {
+await test('карта рисуется без canvas и не зовёт ctx с NaN', () => {
   assert.ok(MAP_SIZE > 100, `MAP_SIZE = ${MAP_SIZE}`);
   const calls = { n: 0, bad: [] as string[] };
   const check = (name: string) => (...args: unknown[]) => {
@@ -987,7 +994,7 @@ await (async () => {
 // ───────────────────────────── файлы ─────────────────────────────
 group('Формат карты (src/engine/map)');
 
-test('документ карты: создание, добавление, поиск, удаление и уникальные id', () => {
+await test('документ карты: создание, добавление, поиск, удаление и уникальные id', () => {
   const doc = createEmptyDoc({ name: 'Тестовая карта' });
   assert.equal(doc.format, MAP_FORMAT);
   assert.equal(doc.version, 1);
@@ -1006,7 +1013,7 @@ test('документ карты: создание, добавление, по�
   assert.equal(doc.entities.length, 0);
 });
 
-test('сериализация и разбор: обычный и компактный формат дают одинаковую карту', () => {
+await test('сериализация и разбор: обычный и компактный формат дают одинаковую карту', () => {
   const doc = createEmptyDoc({ name: 'Круговорот' });
   addEntity(doc, makeEntity('b-1', 'Башня', 'building', { position: { x: 10.123456, y: 20, z: -30.5 }, rotation: { x: 0, y: 0.5, z: 0 }, scale: { x: 3, y: 4, z: 5 } }, { style: 2, tint: '#fff' }));
   addEntity(doc, makeEntity('p-1', 'Фонарь', 'prop', { position: { x: -1, y: 0, z: 2 } }, { type: 'lamp' }));
@@ -1021,7 +1028,7 @@ test('сериализация и разбор: обычный и компакт
   assert.ok(mapByteLength(doc, { compact: true }) < mapByteLength(doc, { pretty: true }));
 });
 
-test('проверка карты находит ошибки, а разбор отклоняет мусор', () => {
+await test('проверка карты находит ошибки, а разбор отклоняет мусор', () => {
   const doc = createEmptyDoc({ name: 'Ошибки' });
   addEntity(doc, makeEntity('a', 'A', 'building'));
   addEntity(doc, makeEntity('b', 'B', 'prop'));
@@ -1051,7 +1058,7 @@ test('проверка карты находит ошибки, а разбор �
   assert.equal(validateMap(broken).ok, false);
 });
 
-test('экспорт процедурного города: все объекты плана на месте и карта проходит круговорот', () => {
+await test('экспорт процедурного города: все объекты плана на месте и карта проходит круговорот', () => {
   const plan = new CityPlan();
   const doc = exportCityPlan(plan);
   assert.equal(doc.format, MAP_FORMAT);
@@ -1085,7 +1092,7 @@ test('экспорт процедурного города: все объект�
 
 group('Загрузка карты в игру (src/game/world/PlanFromMap.ts, MapLoader.ts)');
 
-test('MapDoc → CityPlan: все объекты города восстанавливаются, город ведёт себя как исходный', () => {
+await test('MapDoc → CityPlan: все объекты города восстанавливаются, город ведёт себя как исходный', () => {
   const original = new CityPlan();
   const doc = exportCityPlan(original);
   const restored = CityPlan.fromDoc(doc);
@@ -1117,7 +1124,7 @@ test('MapDoc → CityPlan: все объекты города восстанав
   assert.equal(serializeMap(exportCityPlan(restored), { compact: true }), serializeMap(doc, { compact: true }));
 });
 
-test('круговорот через компактный JSON: файл → MapDoc → CityPlan → экспорт', () => {
+await test('круговорот через компактный JSON: файл → MapDoc → CityPlan → экспорт', () => {
   const doc = exportCityPlan(new CityPlan());
   const compact = serializeMap(doc, { compact: true });
   const parsed = parseMap(compact);
@@ -1128,17 +1135,21 @@ test('круговорот через компактный JSON: файл → Ma
   assert.equal(serializeMap(exportCityPlan(plan), { compact: true }), compact);
 });
 
-test('загрузчик карты: файл, откат и явные режимы', async () => {
+await test('загрузчик карты: файл, откат и явные режимы', async () => {
   const { loadGameMap, fetchMapDoc } = await import('../src/game/world/MapLoader');
   const { defaultSettings } = await import('../src/game/core/Settings');
   const doc = exportCityPlan(new CityPlan());
   const text = serializeMap(doc, { compact: true });
   const calls: string[] = [];
   const originalFetch = globalThis.fetch;
+  const indexJson = JSON.stringify({ version: 1, maps: [{ id: 'test-city', name: 'Тестовый город', file: 'test-city.map.json' }] });
   globalThis.fetch = (async (url: string) => {
-    calls.push(String(url));
-    if (String(url).includes('bad')) return { ok: true, text: async () => 'не json' } as Response;
-    if (String(url).includes('404')) return { ok: false, status: 404 } as Response;
+    const u = String(url);
+    calls.push(u);
+    if (u === 'maps/index.json') return { ok: true, json: async () => JSON.parse(indexJson) } as Response;
+    if (u.includes('test-city.map.json')) return { ok: true, text: async () => text } as Response;
+    if (u.includes('bad')) return { ok: true, text: async () => 'не json' } as Response;
+    if (u.includes('404')) return { ok: false, status: 404 } as Response;
     return { ok: true, text: async () => text } as Response;
   }) as typeof fetch;
   try {
@@ -1188,7 +1199,7 @@ test('загрузчик карты: файл, откат и явные режи
 
 group('Публикация карты в main (src/dev/map-editor/publish.ts)');
 
-test('публикация карты в main: хэш блоба, base64, пробный режим, коммит и ошибки GitHub', async () => {
+await test('публикация карты в main: хэш блоба, base64, пробный режим, коммит и ошибки GitHub', async () => {
   // SHA-1 git-блоба для пустого файла — эталон из документации git.
   assert.equal(await blobSha(''), 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
   assert.equal(await blobSha('привет'), await blobSha('привет'));
@@ -1276,6 +1287,42 @@ test('публикация карты в main: хэш блоба, base64, про
     putStatus = 500;
     assert.match((await publishMap(text, cfg, token, 'msg')).message, /500/);
 
+    // Карта проекта публикуется в свой файл, Меридиан — в основной.
+    assert.equal(publishPathFor('meridian'), 'public/meridian.map.json');
+    assert.equal(publishPathFor(null), 'public/meridian.map.json');
+    assert.equal(publishPathFor('neighbourhood'), 'public/maps/neighbourhood.map.json');
+    assert.equal(publishPathFor('a/b?c'), 'public/maps/abc.map.json', 'опасные символы из id вычищаются');
+
+    // 409 при публикации: с retryOnConflict перечитываем sha и повторяем PUT.
+    calls.length = 0;
+    remoteSha = 'oldsha';
+    let puts = 0, gets = 0;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+      if (method === 'GET') { gets++; return { ok: true, status: 200, json: async () => ({ sha: gets === 1 ? 'oldsha' : 'newsha' }) } as Response; }
+      puts++;
+      if (puts === 1) return { ok: false, status: 409, text: async () => 'conflict' } as Response;
+      return { ok: true, status: 201, json: async () => ({ commit: { sha: 'abc1234def5678' } }) } as Response;
+    }) as typeof fetch;
+    const retried = await publishMap(text, { ...cfg, retryOnConflict: true }, token, 'msg');
+    assert.equal(retried.ok, true, 'после 409 и перечитывания sha публикация должна пройти');
+    assert.equal(puts, 2);
+    const lastPut = [...calls].reverse().find((c) => c.method === 'PUT');
+    assert.equal(JSON.parse(lastPut?.body ?? '{}').sha, 'newsha', 'повторный PUT должен идти с новым sha');
+    assert.deepEqual(calls.map((c) => c.method), ['GET', 'PUT', 'GET', 'PUT']);
+    // Без retryOnConflict 409 остаётся понятной ошибкой.
+    calls.length = 0;
+    remoteSha = 'oldsha';
+    puts = 0;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+      if (method === 'GET') return { ok: true, status: 200, json: async () => ({ sha: 'oldsha' }) } as Response;
+      return { ok: false, status: 409, text: async () => 'conflict' } as Response;
+    }) as typeof fetch;
+    assert.match((await publishMap(text, cfg, token, 'msg')).message, /409/);
+
     // Опасный адрес репозитория отклоняется до запроса.
     calls.length = 0;
     putStatus = 201;
@@ -1290,7 +1337,7 @@ test('публикация карты в main: хэш блоба, base64, про
 group('Ядро движка (src/engine)');
 
 
-test('сущности образуют иерархию и считают мировые координаты', () => {
+await test('сущности образуют иерархию и считают мировые координаты', () => {
   const scene = new Scene('test');
   const parent = scene.spawn('parent', 10, 0, 0);
   const child = scene.spawn('child', 1, 0, 0, parent);
@@ -1313,7 +1360,7 @@ test('сущности образуют иерархию и считают ми�
   assert.equal(scene.entities.length, 0, 'потомки должны удаляться вместе с родителем');
 });
 
-test('компоненты прикрепляются, заменяются и снимаются с вызовом хуков', () => {
+await test('компоненты прикрепляются, заменяются и снимаются с вызовом хуков', () => {
   class Health extends Component {
     events: string[] = [];
     hp: number;
@@ -1338,7 +1385,7 @@ test('компоненты прикрепляются, заменяются и �
   assert.throws(() => e.require(Health), /нет компонента/);
 });
 
-test('системы выполняются по приоритету, отключаются и получают хуки', () => {
+await test('системы выполняются по приоритету, отключаются и получают хуки', () => {
   class Log extends System {
     log: string[] = [];
     private name: string;
@@ -1367,7 +1414,7 @@ test('системы выполняются по приоритету, откл�
   assert.equal(engine.getSystem(Log), early);
 });
 
-test('фиксированный шаг режет время на подшаги и не копит долг', () => {
+await test('фиксированный шаг режет время на подшаги и не копит долг', () => {
   let ticks = 0;
   class Counter extends System {
     onUpdate() { ticks++; }
@@ -1392,7 +1439,7 @@ test('фиксированный шаг режет время на подшаг�
   assert.equal(engine.advance(Number.NaN), 0);
 });
 
-test('запуск и остановка цикла в Node (без requestAnimationFrame)', async () => {
+await test('запуск и остановка цикла в Node (без requestAnimationFrame)', async () => {
   class Counter extends System {
     n = 0;
     onUpdate() { this.n++; }
@@ -1413,7 +1460,7 @@ test('запуск и остановка цикла в Node (без requestAnima
   engine.dispose();
 });
 
-test('ошибка системы доходит до шины событий', () => {
+await test('ошибка системы доходит до шины событий', () => {
   class Broken extends System {
     onUpdate() { throw new Error('бум'); }
   }
@@ -1425,7 +1472,7 @@ test('ошибка системы доходит до шины событий', 
   assert.deepEqual(errors, ['бум']);
 });
 
-test('шина событий: on, once, off и подсчёт подписчиков', () => {
+await test('шина событий: on, once, off и подсчёт подписчиков', () => {
   const bus = new EngineBus<{ ping: number }>();
   const seen: number[] = [];
   const off = bus.on('ping', (n) => seen.push(n));
@@ -1442,7 +1489,7 @@ test('шина событий: on, once, off и подсчёт подписчи�
   assert.equal(bus.listenerCount(), 0);
 });
 
-test('кватернионы и клонирование сцены', () => {
+await test('кватернионы и клонирование сцены', () => {
   const q = quatFromEuler({ x: 0, y: Math.PI / 2, z: 0 });
   const v = quatRotate(q, { x: 1, y: 0, z: 0 });
   assert.ok(Math.abs(v.x) < 1e-9 && Math.abs(v.z + 1) < 1e-9);
@@ -1461,7 +1508,7 @@ test('кватернионы и клонирование сцены', () => {
 
 group('Редактор карт: история, виды и геометрия (src/engine/map/edit.ts, src/dev/map-editor/visual.ts)');
 
-test('патчи add/update/duplicate/remove откатываются и повторяются без потерь', () => {
+await test('патчи add/update/duplicate/remove откатываются и повторяются без потерь', () => {
   const doc = createEmptyDoc({ name: 'Правка' });
   const history = new MapHistory(10);
   const a = defaultEntity('building', doc, { x: 10, y: 0, z: -5 });
@@ -1516,7 +1563,7 @@ test('патчи add/update/duplicate/remove откатываются и пов�
   assert.equal(history.canRedo, false);
 });
 
-test('updateWithPatch не записывает изменение, если мутатор вернул false', () => {
+await test('updateWithPatch не записывает изменение, если мутатор вернул false', () => {
   const doc = createEmptyDoc();
   const e = addEntity(doc, defaultEntity('prop', doc));
   const p = updateWithPatch(doc, e.id, (x) => { x.name = 'не должно сохраниться'; return false; });
@@ -1526,7 +1573,7 @@ test('updateWithPatch не записывает изменение, если м�
   assert.equal(direct?.name, 'Можно');
 });
 
-test('defaultEntity: у каждого вида свой префикс, слой и уникальный id', () => {
+await test('defaultEntity: у каждого вида свой префикс, слой и уникальный id', () => {
   const doc = createEmptyDoc();
   const kinds = ['building', 'road', 'prop', 'sign', 'roof', 'patch', 'bridge', 'spawn', 'enemy', 'collectible', 'missionPoint', 'entity'] as const;
   for (const kind of kinds) {
@@ -1541,7 +1588,7 @@ test('defaultEntity: у каждого вида свой префикс, сло�
   assert.ok(validateMap(doc).ok);
 });
 
-test('история ограничена по длине и очищается', () => {
+await test('история ограничена по длине и очищается', () => {
   const doc = createEmptyDoc();
   const h = new MapHistory(3);
   for (let i = 0; i < 5; i++) {
@@ -1556,7 +1603,7 @@ test('история ограничена по длине и очищается'
   assert.equal(h.canRedo, false);
 });
 
-test('applyPatch вставляет сущность обратно на её место в списке', () => {
+await test('applyPatch вставляет сущность обратно на её место в списке', () => {
   const doc = createEmptyDoc();
   const a = addEntity(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
   const b = addEntity(doc, defaultEntity('prop', doc, { x: 1, y: 0, z: 0 }));
@@ -1569,7 +1616,7 @@ test('applyPatch вставляет сущность обратно на её м
   assert.deepEqual(doc.entities.map((e) => e.id), [a.id, c.id]);
 });
 
-test('MapIndex: поиск по id и переиндексация после вставки/удаления', () => {
+await test('MapIndex: поиск по id и переиндексация после вставки/удаления', () => {
   const doc = createEmptyDoc();
   for (let i = 0; i < 20; i++) addEntity(doc, defaultEntity('prop', doc, { x: i, y: 0, z: 0 }));
   const index = new MapIndex(doc);
@@ -1587,7 +1634,7 @@ test('MapIndex: поиск по id и переиндексация после в
   assert.equal(index.get('prop-20'), 19);
 });
 
-test('visualOf: у каждого вида конечные числа, разумный цвет и габарит выделения', () => {
+await test('visualOf: у каждого вида конечные числа, разумный цвет и габарит выделения', () => {
   const doc = createEmptyDoc();
   const kinds = ['building', 'road', 'block', 'bridge', 'roof', 'patch', 'prop', 'sign', 'entity', 'perch', 'spawn', 'enemy', 'collectible', 'missionPoint'] as const;
   for (const kind of kinds) {
@@ -1605,7 +1652,7 @@ test('visualOf: у каждого вида конечные числа, разу
   assert.ok(MARKER_KINDS.has('perch') && !MARKER_KINDS.has('building'));
 });
 
-test('visualOf: размеры и цвета берутся из data (здание, покрытие, вывеска, реквизит)', () => {
+await test('visualOf: размеры и цвета берутся из data (здание, покрытие, вывеска, реквизит)', () => {
   const house = makeEntity('building-1', 'Дом', 'building', { position: { x: 1, y: 20, z: 2 }, scale: { x: 10, y: 40, z: 12 } }, { tint: '#123456', style: 1 });
   const v = visualOf(house);
   assert.deepEqual(v.position, [1, 20, 2]);
@@ -1632,7 +1679,7 @@ test('visualOf: размеры и цвета берутся из data (здан�
   assert.ok(propBox(bench).h < lb.h);
 });
 
-test('syncDerivedData: после гизмо размеры в data совпадают с трансформом (иначе игра не увидит правку)', () => {
+await test('syncDerivedData: после гизмо размеры в data совпадают с трансформом (иначе игра не увидит правку)', () => {
   const doc = createEmptyDoc();
   const house = defaultEntity('building', doc);
   house.transform.position = { x: 12, y: 30, z: -4 };
@@ -1668,7 +1715,7 @@ test('syncDerivedData: после гизмо размеры в data совпад
   assert.equal(sign.data.h, 2);
 });
 
-test('редактирование карты не ломает формат: сериализация → разбор → проверка', () => {
+await test('редактирование карты не ломает формат: сериализация → разбор → проверка', () => {
   const doc = exportCityPlan(new CityPlan());
   const before = doc.entities.length;
   const history = new MapHistory();
@@ -1693,7 +1740,7 @@ test('редактирование карты не ломает формат: с
 
 group('Этап 5: мост MapDoc → сцена движка (src/engine/map/bridge.ts) и замечания (src/dev/map-editor/lint.ts)');
 
-test('mapToScene: каждая сущность карты становится сущностью сцены с MapNode и тем же трансформом', () => {
+await test('mapToScene: каждая сущность карты становится сущностью сцены с MapNode и тем же трансформом', () => {
   const doc = createEmptyDoc({ name: 'Мост' });
   const house = addEntity(doc, defaultEntity('building', doc, { x: 5, y: 0, z: -3 }));
   house.name = 'Дом';
@@ -1719,7 +1766,7 @@ test('mapToScene: каждая сущность карты становится 
   assert.equal(bridge.scene.entities.length, 2);
 });
 
-test('мост двусторонний: правка сцены доезжает до карты, правка карты — до сцены', () => {
+await test('мост двусторонний: правка сцены доезжает до карты, правка карты — до сцены', () => {
   const doc = createEmptyDoc({ name: 'Мост' });
   const e = addEntity(doc, defaultEntity('building', doc, { x: 0, y: 0, z: 0 }));
   const bridge = new MapSceneBridge().load(doc);
@@ -1748,7 +1795,7 @@ test('мост двусторонний: правка сцены доезжае�
   assert.equal(bridge.flushToDoc(doc), 0);
 });
 
-test('патчи истории (add/update/remove/undo/redo) синхронизируют сцену движка', () => {
+await test('патчи истории (add/update/remove/undo/redo) синхронизируют сцену движка', () => {
   const doc = createEmptyDoc({ name: 'Патчи' });
   const bridge = mapToScene(doc);
   const h = new MapHistory();
@@ -1805,7 +1852,7 @@ test('патчи истории (add/update/remove/undo/redo) синхрониз
   assert.ok(bridge.entity(a.id)?.get(MapNode));
 });
 
-test('applyPatch применяет и документ, и сцену; reload перестраивает сцену после импорта', () => {
+await test('applyPatch применяет и документ, и сцену; reload перестраивает сцену после импорта', () => {
   const doc = createEmptyDoc({ name: 'A' });
   const e = addEntity(doc, defaultEntity('prop', doc, { x: 0, y: 0, z: 0 }));
   const bridge = mapToScene(doc);
@@ -1827,7 +1874,7 @@ test('applyPatch применяет и документ, и сцену; reload �
   assert.equal(bridge.scene.entities.length, 2);
 });
 
-test('снимки истории: замена всего документа (импорт) отменяется и повторяется', () => {
+await test('снимки истории: замена всего документа (импорт) отменяется и повторяется', () => {
   const doc = createEmptyDoc({ name: 'Старая' });
   addEntity(doc, defaultEntity('prop', doc));
   const h = new MapHistory();
@@ -1857,7 +1904,7 @@ test('снимки истории: замена всего документа (�
   assert.equal(h.canRedo, false);
 });
 
-test('lintMap: чистый экспорт города без замечаний, проблемы ловятся по видам', () => {
+await test('lintMap: чистый экспорт города без замечаний, проблемы ловятся по видам', () => {
   const clean = exportCityPlan(new CityPlan());
   assert.deepEqual(lintMap(clean), [], 'у чистого города замечаний быть не должно');
 
@@ -1906,7 +1953,7 @@ test('lintMap: чистый экспорт города без замечани�
   assert.ok((byId.get(far.id) ?? []).some((i) => i.code === 'outside-world'));
 });
 
-test('редактор карт: замечания, метаданные и сцена движка после операций', () => {
+await test('редактор карт: замечания, метаданные и сцена движка после операций', () => {
   // Чистая логика редактора без DOM: подставляем заглушку сцены и UI.
   const doc = createEmptyDoc({ name: 'Тест' });
   const index = new MapIndex(doc);
@@ -1956,9 +2003,215 @@ test('редактор карт: замечания, метаданные и с�
   assert.equal(bridge.entity(placed.id)?.transform.position.y, 12);
 });
 
+group('Этап 6: префабы и список карт (src/engine/map/prefab.ts, prefabs.ts, MapLoader.ts)');
+
+await test('встроенные префабы: у каждого есть id, имя и корректные сущности', () => {
+  const list = builtinPrefabs();
+  assert.ok(list.length >= 10, 'префабов слишком мало');
+  const ids = new Set<string>();
+  for (const p of list) {
+    assert.ok(p.id && !ids.has(p.id), 'id префаба пуст или повторяется: ' + p.id);
+    ids.add(p.id);
+    const v = validatePrefab(p);
+    assert.ok(v.ok, `префаб «${p.name}»: ${v.error}`);
+    assert.ok(p.entities.length >= 1);
+    // Локальные координаты: начало префаба — около нуля.
+    assert.ok(p.entities.some((e) => Math.abs(e.transform.position.x) < 1e-6 && Math.abs(e.transform.position.z) < 1e-6), 'начало префаба не в нуле: ' + p.id);
+  }
+  assert.ok(findPrefab('house-sign'));
+  assert.equal(findPrefab('нет-такого'), null);
+  assert.ok(findPrefab('house-sign', list) !== null);
+});
+
+await test('insertPrefab: новые уникальные id, сдвиг в точку вставки, локальные данные не портятся', () => {
+  const doc = createEmptyDoc({ name: 'Префабы' });
+  addEntity(doc, defaultEntity('building', doc, { x: 0, y: 0, z: 0 }));
+  const house = findPrefab('house-sign')!;
+  const res = insertPrefab(doc, house, { x: 100, y: 5, z: -20 });
+  assert.equal(res.entities.length, house.entities.length);
+  // id не совпадают с занятыми и между собой.
+  const allIds = doc.entities.map((e) => e.id);
+  assert.equal(new Set(allIds).size, allIds.length);
+  for (const e of res.entities) assert.ok(e.id.startsWith(e.kind + '-'), e.id);
+  // Здание встало низом на y=5, центр на половине высоты.
+  const b = res.entities.find((e) => e.kind === 'building')!;
+  assert.equal(b.transform.position.x, 100);
+  assert.equal(b.transform.position.z, -20);
+  assert.equal(b.transform.position.y, 5 + b.transform.scale.y / 2);
+  assert.equal(b.data.baseY, 5);
+  assert.deepEqual(b.data.size, { w: b.transform.scale.x, h: b.transform.scale.y, d: b.transform.scale.z });
+  // Крыша — над зданием, вывеска — на фасаде.
+  const r = res.entities.find((e) => e.kind === 'roof')!;
+  assert.ok(Math.abs(r.transform.position.y - (5 + b.transform.scale.y + 0.09)) < 1e-6);
+  const sg = res.entities.find((e) => e.kind === 'sign')!;
+  assert.ok(sg.transform.position.z > b.transform.position.z);
+  // Шаблон не изменился: вставка работает с копиями.
+  assert.equal(house.entities.find((e) => e.kind === 'building')!.transform.position.x, 0);
+  // Повторная вставка даёт другие id.
+  const res2 = insertPrefab(doc, house, { x: -50, y: 0, z: 50 });
+  for (const e of res2.entities) assert.ok(!res.entities.some((x) => x.id === e.id));
+  assert.ok(validateMap(doc).ok);
+});
+
+await test('insertPrefabWithPatches: вся вставка отменяется одним шагом истории', () => {
+  const doc = createEmptyDoc({ name: 'Префабы' });
+  const h = new MapHistory();
+  const before = doc.entities.length;
+  const prefab = findPrefab('cafe')!;
+  const res = insertPrefabWithPatches(doc, prefab, { x: 10, y: 0, z: 10 });
+  h.recordBatch(res.patches, 'вставка: ' + prefab.name);
+  assert.equal(doc.entities.length, before + prefab.entities.length);
+  assert.equal(h.peekUndoLabel(), 'вставка: ' + prefab.name);
+  assert.equal(h.undo(doc), null);
+  assert.equal(doc.entities.length, before, 'одна отмена должна убрать весь префаб');
+  assert.equal(h.canRedo, true);
+  assert.equal(h.redo(doc), null);
+  assert.equal(doc.entities.length, before + prefab.entities.length, 'повтор возвращает весь префаб');
+  // После отмены можно вставить ещё раз — id снова уникальны.
+  h.undo(doc);
+  const again = insertPrefabWithPatches(doc, prefab, { x: 0, y: 0, z: 0 });
+  const ids = doc.entities.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(again.entities.length, prefab.entities.length);
+});
+
+await test('makePrefab: выделенный объект становится префабом с началом в нуле; shiftEntity двигает baseY и мост', () => {
+  const doc = createEmptyDoc();
+  const e = addEntity(doc, defaultEntity('building', doc, { x: 30, y: 0, z: -10 }));
+  e.name = 'Дом';
+  e.transform.position.y = 40;
+  e.transform.scale = { x: 12, y: 30, z: 9 };
+  e.data.size = { w: 12, h: 30, d: 9 };
+  e.data.baseY = 25;
+  const p = makePrefab('user-1', 'Мой дом', [e]);
+  assert.equal(p.entities[0].transform.position.x, 0);
+  assert.equal(p.entities[0].transform.position.z, 0);
+  // Начало префаба — низ здания: baseY = 0, центр — на половине высоты.
+  assert.equal(p.entities[0].data.baseY, 0, 'baseY тоже должен стать локальным');
+  assert.equal(p.entities[0].transform.position.y, 15, 'центр здания должен быть на половине высоты от низа');
+  assert.ok(validatePrefab(p).ok);
+  // Копия префаба с новым id независима.
+  const copy = clonePrefab(p, 'user-2', 'Копия');
+  copy.entities[0].name = 'Другой';
+  assert.equal(p.entities[0].name, 'Дом');
+  // shiftEntity сдвигает мост целиком.
+  const bridge = defaultEntity('bridge', doc);
+  bridge.transform.position = { x: 0, y: 4, z: 0 };
+  bridge.transform.scale = { x: 80, y: 4, z: 22 };
+  bridge.data.x0 = -40; bridge.data.x1 = 40;
+  shiftEntity(bridge, 10, 2, -5);
+  assert.equal(bridge.transform.position.x, 10);
+  assert.equal(bridge.data.x0, -30);
+  assert.equal(bridge.data.x1, 50);
+});
+
+await test('validatePrefab: пустой, без id и с битой сущностью отклоняются с причиной', () => {
+  assert.equal(validatePrefab(null).ok, false);
+  assert.match(validatePrefab({ id: '', name: 'x', entities: [] }).error ?? '', /id/);
+  assert.match(validatePrefab({ id: 'a', name: '', entities: [] }).error ?? '', /имени/);
+  assert.match(validatePrefab({ id: 'a', name: 'b', entities: [] }).error ?? '', /пуст/);
+  assert.equal(validatePrefab({ id: 'a', name: 'b', entities: [{ id: 'x' }] }).ok, false);
+});
+
+await test('редактор: вставка префаба — один шаг отмены, сцена движка и документ совпадают', () => {
+  const doc = createEmptyDoc({ name: 'Тест' });
+  const index = new MapIndex(doc);
+  const history = new MapHistory();
+  const stage = { rebuild() {}, refresh() {}, select() {}, focus() {}, placePoint: () => ({ x: 0, y: 0, z: 0 }), selectedPosition: () => null };
+  const ui = { renderTree() {}, renderInspector() {}, renderStatus() {}, syncTransform() {} };
+  const bridge = new MapSceneBridge();
+  const ed = createEditor(doc, index, history, stage, ui, () => {}, bridge);
+  const prefab = findPrefab('street-lamp')!;
+  const inserted = ed.insertPrefab(prefab, { x: 5, y: 0, z: 5 });
+  assert.equal(inserted.length, prefab.entities.length);
+  assert.equal(doc.entities.length, prefab.entities.length);
+  assert.equal(bridge.nodes().length, prefab.entities.length);
+  assert.equal(bridge.entity(inserted[0].id)?.transform.position.x, 5);
+  assert.equal(history.peekUndoLabel(), 'вставка: ' + prefab.name);
+  ed.undo();
+  assert.equal(doc.entities.length, 0);
+  assert.equal(bridge.nodes().length, 0);
+  ed.redo();
+  assert.equal(doc.entities.length, prefab.entities.length);
+  assert.equal(bridge.nodes().length, prefab.entities.length);
+  // Префаб из выбранного объекта.
+  ed.select(inserted[0].id);
+  const mine = ed.prefabFromSelection();
+  assert.ok(mine && mine.entities.length === 1 && mine.entities[0].transform.position.x === 0);
+});
+
+await test('список карт: public/maps/index.json корректен, файлы существуют и проходят проверку', () => {
+  const raw = JSON.parse(readFileSync('public/maps/index.json', 'utf8')) as { maps: { id: string; name: string; file: string; description?: string }[] };
+  assert.ok(Array.isArray(raw.maps));
+  for (const m of raw.maps) {
+    assert.ok(m.id && m.name && m.file.endsWith('.json'));
+    const path = 'public/maps/' + m.file;
+    assert.ok(existsSync(path), 'нет файла карты ' + path);
+    const doc = parseMap(readFileSync(path, 'utf8'));
+    const check = validateMap(doc);
+    assert.ok(check.ok, `карта ${m.file}: ${check.issues[0]?.message}`);
+    assert.equal(doc.metadata.name, m.name, 'имя в списке должно совпадать с картой');
+    // Карта проекта для игры должна быть полноценным городом (улицы, кварталы, мир).
+    assert.ok(doc.entities.some((e) => e.kind === 'building') && doc.entities.some((e) => e.kind === 'road') && !!doc.metadata.world, `карта ${m.id} не подходит как город`);
+  }
+  assert.ok(raw.maps.some((m) => m.id === 'neighbourhood'), 'демо-карта проекта пропала из списка');
+});
+
+await test('загрузчик карт: ?map=<id из списка>, настройка mapId и откат при отсутствии карты', async () => {
+  const { loadGameMap, fetchMapList, MAPS_INDEX } = await import('../src/game/world/MapLoader');
+  const { defaultSettings } = await import('../src/game/core/Settings');
+  // Мини-город (здание + дорога + мир): isCity() его принимает, а памяти он почти не ест.
+  const doc = createEmptyDoc({ name: 'Мини-город' });
+  doc.metadata.world = { bounds: { x0: -50, z0: -50, x1: 50, z1: 50 }, river: { x0: 0, z0: 0, x1: 0, z1: 0 }, park: { x0: 0, z0: 0, x1: 0, z1: 0 }, landmark: { x: 0, z: 0, top: 10 }, site: { x: 0, z: 0 }, rail: { x: 0, z0: 0, z1: 0, stations: [] } };
+  addEntity(doc, defaultEntity('building', doc, { x: 0, y: 0, z: 0 }));
+  addEntity(doc, defaultEntity('road', doc, { x: 0, y: 0, z: 0 }));
+  const text = serializeMap(doc, { compact: true });
+  const calls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  const indexText = JSON.stringify({ version: 1, maps: [{ id: 'test-city', name: 'Тестовый город', file: 'test-city.map.json' }] });
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    calls.push(u);
+    if (u === MAPS_INDEX) return { ok: true, json: async () => JSON.parse(indexText) } as Response;
+    if (u.endsWith('test-city.map.json')) return { ok: true, text: async () => text } as Response;
+    if (u.includes('missing')) return { ok: false, status: 404 } as Response;
+    return { ok: true, text: async () => text } as Response;
+  }) as typeof fetch;
+  try {
+    assert.equal(MAPS_INDEX, 'maps/index.json');
+    const list = await fetchMapList();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, 'test-city');
+    const s = defaultSettings(false);
+    // ?map=<id из списка> — берём файл из maps/.
+    const byQuery = await loadGameMap(s, false, new URLSearchParams('map=test-city'));
+    assert.equal(byQuery?.origin, 'file');
+    assert.equal(byQuery?.name, 'Тестовый город');
+    assert.ok(calls.some((u) => u.endsWith('maps/test-city.map.json')), 'файл должен браться из maps/');
+    // Настройка «Карта проекта» (mapId) — то же самое без ?map=.
+    calls.length = 0;
+    s.gameplay.mapId = 'test-city';
+    const bySetting = await loadGameMap(s, false, new URLSearchParams());
+    assert.equal(bySetting?.name, 'Тестовый город');
+    // Явный ?map=procedural сильнее настройки.
+    assert.equal((await loadGameMap(s, false, new URLSearchParams('map=procedural')))?.doc, null);
+    // Неизвестный id в запросе — понятная ошибка, а не тихий Меридиан.
+    await assert.rejects(() => loadGameMap(s, false, new URLSearchParams('map=missing')), /не найдена в списке карт/);
+    // Неизвестный id в настройке — тихий откат на генерацию (игра не ломается).
+    s.gameplay.mapId = 'missing';
+    const soft = await loadGameMap(s, false, new URLSearchParams());
+    assert.equal(soft?.doc, null);
+    // Пустой список карт (нет файла) — fetchMapList возвращает пустой массив без исключения.
+    globalThis.fetch = (async () => ({ ok: false, status: 404 })) as unknown as typeof fetch;
+    assert.deepEqual(await fetchMapList(), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 group('Структура проекта');
 
-test('офлайн-кэш на месте: service worker и его копирование в docs', () => {
+await test('офлайн-кэш на месте: service worker и его копирование в docs', () => {
   const sw = readFileSync('public/sw.js', 'utf8');
   assert.ok(sw.length > 500, 'sw.js подозрительно короткий');
   for (const part of ['install', 'activate', 'fetch', 'caches.open']) assert.ok(sw.includes(part), `в sw.js нет «${part}»`);
@@ -1969,7 +2222,7 @@ test('офлайн-кэш на месте: service worker и его копиро
   assert.ok(readFileSync('src/main.tsx', 'utf8').includes('serviceWorker'), 'вход игры не регистрирует service worker');
 });
 
-test('APK: карта обновляется вместе с игрой (обновлятор, assets, раздача /update/)', () => {
+await test('APK: карта обновляется вместе с игрой (обновлятор, assets, раздача /update/)', () => {
   const updater = readFileSync('android/app/src/main/java/dev/nort8985/spiderman/GameUpdater.kt', 'utf8');
   // Обновлятор скачивает и игру, и карту с сайта.
   assert.ok(updater.includes('meridian.map.json'), 'GameUpdater не знает про карту');
@@ -2025,7 +2278,7 @@ test('иконка игры — маска паука: PNG в странице �
   }
 });
 
-test('в src нет забытых console.log и отладочных файлов вне src/dev', () => {
+await test('в src нет забытых console.log и отладочных файлов вне src/dev', () => {
   const walk = (dir: string): string[] => {
     const out: string[] = [];
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -2041,6 +2294,7 @@ test('в src нет забытых console.log и отладочных файл�
 });
 
 // ───────────────────────────── итог ─────────────────────────────
+await settle();
 console.log(`\n${failed === 0 ? '✓' : '✗'} Проверок пройдено: ${passed}, провалено: ${failed}`);
 if (failed) {
   console.log('\nЧто не так:');

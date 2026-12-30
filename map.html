@@ -18,6 +18,7 @@
     <button id="newBtn" title="Новая пустая карта" data-icon="plus">Новая</button>
     <button id="openBtn" title="Открыть файл карты" data-icon="import">Открыть</button>
     <button id="exportBtn" title="Показать JSON карты" data-icon="copy">JSON</button>
+    <button id="mapsBtn" title="Карты проекта: открыть другую карту">Карты</button>
     <button id="playBtn" title="Открыть игру с текущей картой (черновик редактора)">Играть</button>
     <button id="publishBtn" title="Отправить карту в main на GitHub">В main</button>
     <button id="saveBtn" class="primary" title="Скачать карту файлом (Ctrl+S)" data-icon="save">Сохранить</button>
@@ -28,6 +29,16 @@
         <div class="heading"><h2>Добавить объект</h2></div>
         <div id="addList" class="add-grid"></div>
         <button id="roofBtn" class="wide-btn" title="Поставить объект на крышу или поверхность под курсором (или правый клик по кнопке вида)">На крышу / поверхность</button>
+      </section>
+      <section>
+        <div class="heading"><h2>Префабы</h2><button id="prefabSave" class="quiet" title="Сохранить выделенный объект как свой префаб">+ Свой</button></div>
+        <select id="prefabList" aria-label="Префаб"></select>
+        <div class="prefab-actions">
+          <button id="prefabInsert" title="Вставить префаб рядом с выбранным или в центр обзора">Вставить</button>
+          <button id="prefabSurface" title="Поставить префаб на крышу или поверхность под курсором">На поверхность</button>
+          <button id="prefabDelete" title="Удалить свой префаб" disabled>×</button>
+        </div>
+        <div id="prefabInfo" class="prefab-info"></div>
       </section>
       <section class="grow">
         <div class="heading"><h2>Иерархия</h2><span class="spacer"></span><button id="issuesBtn" class="quiet" title="Показать только проблемные объекты" aria-pressed="false" disabled>Замечания</button><button id="showAll" class="quiet" title="Показать все слои">Все слои</button></div>
@@ -78,6 +89,12 @@
     <label class="field"><span>Запомнить</span><input id="pubRemember" type="checkbox" checked style="justify-self:start;width:18px;height:18px;min-height:0"></label>
     <p id="pubStatus" role="status"></p>
     <div class="bottom"><span class="spacer"></span><button id="pubCancel">Отмена</button><button id="pubGo" class="primary">Опубликовать</button></div>
+  </dialog>
+  <dialog id="mapsDialog">
+    <div class="heading"><h1>Карты проекта</h1><button id="mapsClose" title="Закрыть" data-icon="close"></button></div>
+    <p id="mapsInfo" class="muted">Список лежит в <b>public/maps/index.json</b>. Новую карту можно добавить файлом в <b>public/maps/</b> и строкой в индекс.</p>
+    <div id="mapsList" class="maps-list"></div>
+    <div class="bottom"><span class="spacer"></span><button id="mapsCancel">Закрыть</button></div>
   </dialog>
   <script type="module" src="/src/dev/map-editor/main.ts"></script>
 </body>

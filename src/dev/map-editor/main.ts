@@ -1,11 +1,11 @@
 import {
-  MapHistory, MapIndex, createEmptyDoc, parseMap, serializeMap, summarize, validateMap,
-  type MapDoc, type MapEntity, type MapKind,
+  MapHistory, MapIndex, builtinPrefabs, createEmptyDoc, parseMap, prefabStore, serializeMap, summarize, validateMap,
+  type MapDoc, type MapEntity, type MapKind, type Prefab,
 } from '../../engine/map';
 import { createEditor, ADD_LABEL, ADDABLE_KINDS } from './editor';
 import { createStage, type GizmoMode } from './stage';
 import { clearDraft, loadDraft, saveDraft } from './draft';
-import { DEFAULT_PUBLISH, publishMap } from './publish';
+import { DEFAULT_PUBLISH, publishMap, publishPathFor } from './publish';
 import { DEFAULT_HIDDEN, KIND_DOT, KIND_LABEL, KIND_ORDER, syncDerivedData } from './visual';
 import { issueCounts, issuesById, lintMap, type MapIssue } from './lint';
 
@@ -34,6 +34,7 @@ const inspectorEl = $('inspector');
 const modal = $<HTMLDialogElement>('modal');
 const pubDialog = $<HTMLDialogElement>('pubDialog');
 const TOKEN_KEY = 'spider-map-editor.github-token';
+const MERIDIAN_BASE = 'meridian.map.json';
 
 let doc: MapDoc = createEmptyDoc();
 let index = new MapIndex(doc);
@@ -56,6 +57,10 @@ let issueIndex = new Map<string, MapIssue[]>();
 let placeKind: MapKind | null = null;
 /** Последний вид, выбранный в панели «Добавить» — его поставит кнопка «На крышу». */
 let lastAddKind: MapKind = 'prop';
+/** Свои префабы пользователя (localStorage) поверх встроенных. */
+let userPrefabs: Prefab[] = prefabStore.load();
+/** Префаб, который ставится кликом по поверхности (режим «На поверхность»). */
+let placePrefab: Prefab | null = null;
 let expanded = new Set<MapKind>(['building', 'road', 'bridge', 'roof', 'patch', 'prop', 'sign', 'entity', 'spawn']);
 const hiddenKinds = new Set<MapKind>(DEFAULT_HIDDEN);
 
@@ -82,7 +87,8 @@ async function saveDraftNow(): Promise<void> {
   if (now - lastDraftSave < 900) { scheduleDraft(); return; }
   lastDraftSave = now;
   const text = serializeMap(doc, { compact: true });
-  const ok = await saveDraft({ text, base: baseName, savedAt: now });
+  // Основная карта — «draft» (её читает игра с ?map=draft); другие карты проекта — свой ключ.
+  const ok = await saveDraft({ text, base: baseName, savedAt: now }, baseName === MERIDIAN_BASE ? undefined : `map:${currentMapId}`);
   draftFailed = !ok;
   if (!ok) setStatus('Черновик не сохранён (нет места в браузере) — скачайте файл', true);
   else if (dirty) setStatus(`Черновик сохранён · ${new Date(now).toLocaleTimeString('ru-RU')}`, true);
@@ -338,6 +344,71 @@ for (const kind of ADDABLE_KINDS) {
   addList.appendChild(b);
 }
 
+// ── Префабы ──
+const prefabList = $<HTMLSelectElement>('prefabList');
+const prefabInfo = $('prefabInfo');
+function allPrefabs(): Prefab[] { return [...builtinPrefabs(), ...userPrefabs]; }
+function renderPrefabs(): void {
+  const all = allPrefabs();
+  // По умолчанию выбран первый встроенный префаб — кнопка «Вставить» работает сразу.
+  const cur = prefabList.value || (all[0]?.id ?? '');
+  prefabList.replaceChildren();
+  for (const p of all) {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = p.name + (userPrefabs.some((u) => u.id === p.id) ? ' · мой' : '');
+    prefabList.appendChild(o);
+  }
+  if (cur && all.some((p) => p.id === cur)) prefabList.value = cur;
+  syncPrefabInfo();
+}
+function currentPrefab(): Prefab | null {
+  return allPrefabs().find((p) => p.id === prefabList.value) ?? null;
+}
+function syncPrefabInfo(): void {
+  const p = currentPrefab();
+  prefabInfo.textContent = p ? `${p.description ?? ''} · объектов: ${p.entities.length}` : 'Нет префабов';
+  btn('prefabDelete').disabled = !p || !userPrefabs.some((u) => u.id === p.id);
+}
+prefabList.addEventListener('change', syncPrefabInfo);
+function insertCurrentPrefab(at?: { x: number; y: number; z: number }): void {
+  const p = currentPrefab();
+  if (!p) return;
+  const list = editor.insertPrefab(p, at);
+  refreshIssues();
+  renderTree();
+  if (list.length) setStatus(`Вставлен префаб «${p.name}»: ${list.length} об.`, true);
+}
+btn('prefabInsert').addEventListener('click', () => insertCurrentPrefab());
+btn('prefabSurface').addEventListener('click', () => {
+  const p = currentPrefab();
+  if (!p) return;
+  placePrefab = p;
+  placeKind = null;
+  setPlaceHint();
+  setStatus(`Кликните по крыше или поверхности, чтобы поставить «${p.name}» · Esc — отмена`, true);
+});
+btn('prefabDelete').addEventListener('click', () => {
+  const p = currentPrefab();
+  if (!p) return;
+  userPrefabs = userPrefabs.filter((u) => u.id !== p.id);
+  prefabStore.save(userPrefabs);
+  renderPrefabs();
+  setStatus(`Свой префаб «${p.name}» удалён`);
+});
+btn('prefabSave').addEventListener('click', () => {
+  const p = editor.prefabFromSelection();
+  if (!p) { setStatus('Сначала выберите объект, из которого собрать префаб', true); return; }
+  // id из выделения уникален по времени; имя можно поправить в диалоге не обязательно — пишем как есть.
+  userPrefabs.push(p);
+  prefabStore.save(userPrefabs);
+  renderPrefabs();
+  prefabList.value = p.id;
+  syncPrefabInfo();
+  setStatus(`Сохранён свой префаб «${p.name}» (${p.entities.length} об.)`, true);
+});
+renderPrefabs();
+
 // ── Режимы гизмо ──
 function setMode(mode: GizmoMode): void {
   currentMode = mode;
@@ -362,8 +433,9 @@ function setPlaceHint(): void {
   const hint = document.getElementById('hint');
   if (!hint) return;
   if (placeKind) hint.textContent = `Кликните по крыше или поверхности, чтобы поставить: ${KIND_LABEL[placeKind]} · Esc — отмена`;
+  else if (placePrefab) hint.textContent = `Кликните по крыше или поверхности, чтобы поставить префаб «${placePrefab.name}» · Esc — отмена`;
   else hint.textContent = 'Клик — выбрать · гизмо — двигать · колесо — масштаб · правая кнопка — камера';
-  canvas.style.cursor = placeKind ? 'crosshair' : '';
+  canvas.style.cursor = placeKind || placePrefab ? 'crosshair' : '';
 }
 function startPlaceOnSurface(kind: MapKind): void {
   placeKind = kind;
@@ -371,8 +443,9 @@ function startPlaceOnSurface(kind: MapKind): void {
   setStatus(`Выберите место на крыше или земле для «${KIND_LABEL[kind]}» (Esc — отмена)`, true);
 }
 function cancelPlace(): void {
-  if (!placeKind) return;
+  if (!placeKind && !placePrefab) return;
   placeKind = null;
+  placePrefab = null;
   setPlaceHint();
   renderStatus();
 }
@@ -381,11 +454,11 @@ function cancelPlace(): void {
 // запоминаем точку, а на pointerup ставим объект и гасим выбор.
 let placeDown: { x: number; y: number } | null = null;
 canvas.addEventListener('pointerdown', (ev) => {
-  if (!placeKind || ev.button !== 0) return;
+  if ((!placeKind && !placePrefab) || ev.button !== 0) return;
   placeDown = { x: ev.clientX, y: ev.clientY };
 }, true);
 canvas.addEventListener('pointerup', (ev) => {
-  if (!placeKind || ev.button !== 0 || !placeDown) return;
+  if ((!placeKind && !placePrefab) || ev.button !== 0 || !placeDown) return;
   const moved = Math.hypot(ev.clientX - placeDown.x, ev.clientY - placeDown.y);
   placeDown = null;
   if (moved > 6) return;
@@ -393,8 +466,16 @@ canvas.addEventListener('pointerup', (ev) => {
   const hit = stage.surfaceAt(ev.clientX, ev.clientY);
   if (!hit) { cancelPlace(); return; }
   const kind = placeKind;
+  const prefab = placePrefab;
   placeKind = null;
+  placePrefab = null;
   setPlaceHint();
+  if (prefab) {
+    insertCurrentPrefab(hit.point);
+    if (prefab) setStatus(`Префаб «${prefab.name}» поставлен: ${hit.surface === 'ground' ? 'земля' : 'поверхность'} y=${hit.point.y.toFixed(2)}`, true);
+    return;
+  }
+  if (!kind) return;
   const e = editor.add(kind, hit.point);
   refreshIssues();
   renderTree();
@@ -541,7 +622,7 @@ window.addEventListener('keydown', (ev) => {
   if (mod && ev.code === 'KeyS') { ev.preventDefault(); btn('saveBtn').click(); return; }
   if (mod && ev.code === 'KeyD') { ev.preventDefault(); editor.duplicate(); return; }
   if (typing(ev)) return;
-  if (ev.code === 'Escape' && placeKind) { cancelPlace(); return; }
+  if (ev.code === 'Escape' && (placeKind || placePrefab)) { cancelPlace(); return; }
   if (ev.code === 'Delete' || ev.code === 'Backspace') { ev.preventDefault(); editor.remove(); refreshIssues(); renderTree(); }
   else if (ev.code === 'KeyF') { stage.focus(); }
   else if (ev.code === 'KeyW') { setMode('translate'); }
@@ -576,6 +657,8 @@ btn('playBtn').addEventListener('click', async (ev) => {
 function openPublish(): void {
   if (!validateNow()) return;
   const s = summarize(doc);
+  const pubPath = publishPathFor(currentMapId);
+  $('pubInfo').innerHTML = `Карта уйдёт одним коммитом в <b>${escapeHtml(pubPath)}</b> ветки <b>main</b> репозитория <b>${DEFAULT_PUBLISH.owner}/${DEFAULT_PUBLISH.repo}</b>. После этого GitHub Pages сам пересоберёт игру.`;
   $('pubDiff').textContent = `В карте ${s.total.toLocaleString('ru-RU')} объектов (${Object.entries(s.byKind).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${KIND_LABEL[k as MapKind] ?? k}: ${n}`).join(', ')}…). Файл: ${(new Blob([serializeMap(doc, { compact: true })]).size / 1048576).toFixed(2)} МБ.`;
   $('pubGo').textContent = 'Опубликовать';
   const token = $<HTMLInputElement>('pubToken');
@@ -605,7 +688,7 @@ $('pubGo').addEventListener('click', async () => {
     if (remember) { try { localStorage.setItem(TOKEN_KEY, token); } catch { /* не запоминается */ } }
     else { try { localStorage.removeItem(TOKEN_KEY); } catch { /* ок */ } }
     const text = serializeMap(doc, { compact: true });
-    const res = await publishMap(text, DEFAULT_PUBLISH, token, message);
+    const res = await publishMap(text, { ...DEFAULT_PUBLISH, path: publishPathFor(currentMapId), retryOnConflict: true }, token, message);
     status.className = res.ok ? 'ok' : 'err';
     status.textContent = res.message;
     if (res.ok) {
@@ -622,6 +705,69 @@ $('pubGo').addEventListener('click', async () => {
   }
 });
 
+// ── Карты проекта (public/maps/index.json) ──
+interface MapEntry { id: string; name: string; file: string; description?: string }
+const mapsDialog = $<HTMLDialogElement>('mapsDialog');
+let mapList: MapEntry[] = [];
+let currentMapId = 'meridian';
+async function loadMapIndex(): Promise<MapEntry[]> {
+  try {
+    const res = await fetch('maps/index.json', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json() as { maps?: unknown };
+    const list = Array.isArray(data.maps) ? data.maps : [];
+    return list.filter((m): m is MapEntry => !!m && typeof m === 'object' && typeof (m as MapEntry).id === 'string' && typeof (m as MapEntry).file === 'string');
+  } catch { return []; }
+}
+function mapUrl(entry: MapEntry): string { return 'maps/' + entry.file; }
+/** Основная карта всегда первая: она лежит в корне (meridian.map.json), а не в public/maps/. */
+function allMaps(): MapEntry[] {
+  const main: MapEntry = { id: 'meridian', name: 'Меридиан', file: 'meridian.map.json', description: 'Основная карта проекта' };
+  return [main, ...mapList.filter((m) => m.id !== 'meridian')];
+}
+function renderMaps(): void {
+  const listEl = $('mapsList');
+  const rows: string[] = [];
+  for (const m of allMaps()) {
+    const cur = m.id === currentMapId ? ' cur' : '';
+    rows.push(`<button type="button" class="${cur}" data-map="${escapeAttr(m.id)}"><span>${escapeHtml(m.name)}${cur ? ' · открыта' : ''}<small>${escapeHtml(m.file)}</small></span><small>${escapeHtml(m.description ?? '')}</small></button>`);
+  }
+  if (mapList.filter((m) => m.id !== 'meridian').length === 0) rows.push('<div class="muted">Других карт пока нет: добавьте файл в <b>public/maps/</b> и строку в <b>public/maps/index.json</b> — карта появится здесь и в настройках игры.</div>');
+  listEl.innerHTML = rows.join('');
+  for (const b of listEl.querySelectorAll<HTMLElement>('[data-map]')) {
+    b.addEventListener('click', () => { void openProjectMap(b.dataset.map ?? ''); });
+  }
+}
+async function openProjectMap(id: string): Promise<void> {
+  const entry = allMaps().find((m) => m.id === id);
+  if (!entry) return;
+  try {
+    const res = await fetch(id === 'meridian' ? 'meridian.map.json' : mapUrl(entry), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const next = parseImport(await res.text());
+    editor.replaceDoc(next, entry.name);
+    baseName = entry.file;
+    currentMapId = entry.id;
+    dirty = true;
+    editor.refreshUi();
+    void saveDraftNow();
+    // Адрес помечает открытую карту: перезагрузка вкладки вернёт её же.
+    try { window.history.replaceState(null, '', `${location.pathname}?map=${encodeURIComponent(entry.id)}`); } catch { /* адрес не меняем */ }
+    setStatus(`Открыта карта «${entry.name}» · ${next.entities.length.toLocaleString('ru-RU')} объектов`, true);
+    mapsDialog.close();
+  } catch (err) {
+    $('mapsInfo').textContent = 'Не удалось открыть карту: ' + (err instanceof Error ? err.message : String(err));
+  }
+}
+btn('mapsBtn').addEventListener('click', async () => {
+  mapList = await loadMapIndex();
+  renderMaps();
+  mapsDialog.showModal();
+});
+$('mapsClose').addEventListener('click', () => mapsDialog.close());
+$('mapsCancel').addEventListener('click', () => mapsDialog.close());
+mapsDialog.addEventListener('click', (ev) => { if (ev.target === mapsDialog) mapsDialog.close(); });
+
 // ── Запуск ──
 async function fetchDefault(): Promise<{ text: string; name: string }> {
   const res = await fetch('meridian.map.json', { cache: 'no-store' });
@@ -633,10 +779,25 @@ async function boot(): Promise<void> {
   let text: string | null = null;
   let fromDraft = false;
   // ?fresh=1 — открыть исходную карту, не восстанавливая черновик (для отладки).
-  const fresh = new URLSearchParams(location.search).has('fresh');
-  if (!fresh) {
+  const params = new URLSearchParams(location.search);
+  const fresh = params.has('fresh');
+  const askedMap = params.get('map');
+  if (askedMap && askedMap !== 'file' && askedMap !== 'draft') {
+    // ?map=<id из public/maps/index.json> — открыть конкретную карту проекта.
+    const list = await loadMapIndex();
+    const entry = list.find((m) => m.id === askedMap);
+    if (entry) {
+      try {
+        const res = await fetch(mapUrl(entry), { cache: 'no-store' });
+        if (res.ok) { text = await res.text(); baseName = entry.file; currentMapId = entry.id; }
+      } catch { /* откат к обычной загрузке */ }
+    }
+  }
+  if (!text && !fresh) {
     try {
-      const draft = await loadDraft();
+      // Основная карта восстанавливается из «draft» (его же читает игра с ?map=draft),
+      // другие карты проекта — из своей записи по имени файла.
+      const draft = await loadDraft(askedMap && askedMap !== 'file' && askedMap !== 'draft' && askedMap !== 'meridian' ? `map:${askedMap}` : undefined);
       if (draft?.text) {
         text = draft.text;
         baseName = draft.base || 'meridian.map.json';
@@ -681,6 +842,9 @@ async function boot(): Promise<void> {
   // Отладочная ручка для браузерных проверок (как window.__game у игры).
   (window as unknown as { __mapEditor?: unknown }).__mapEditor = {
     doc: () => doc,
+    mapId: () => currentMapId,
+    prefabs: () => allPrefabs(),
+    insertPrefab: (id: string) => { const p = allPrefabs().find((x) => x.id === id); if (!p) return 0; prefabList.value = id; insertCurrentPrefab(); return editor.selected() ? 1 : 0; },
     editor,
     stage,
     history,
