@@ -124,6 +124,9 @@ namespace SpiderMan
 
             BuildPickupsAndEnemies();
             ApplyInspectCamera();
+            // В игре курсор захвачен: мышь сразу управляет камерой (Esc — отпустить, клик — снова захват).
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
             Debug.Log($"[SpiderMan] игра: карта «{(doc != null ? doc.metadata.name : "?")}», объектов в сцене {(sceneMode ? "CityObjects" : "CityView")}, точек рывка {perches.Count}, тайников {pickups.Count}, врагов {enemies.Count}, спавн {spawn}, блокирован={blocked}");
             InvokeRepeating(nameof(LogDiag), 3f, 3f);
         }
@@ -189,7 +192,7 @@ namespace SpiderMan
         private void Update()
         {
             if (!hero) return;
-            if (Input.GetKeyDown(KeyCode.Tab)) { inspectMode = !inspectMode; ApplyInspectCamera(); }
+            if (Input.GetKeyDown(KeyCode.Tab)) { inspectMode = !inspectMode; Cursor.lockState = CursorLockMode.None; ApplyInspectCamera(); }
             if (Input.GetKeyDown(KeyCode.T)) hero.ToggleSuit();
             if (Input.GetKeyDown(KeyCode.R)) hero.Respawn();
             if (inspectMode)
@@ -197,8 +200,8 @@ namespace SpiderMan
                 UpdateInspect();
                 return;
             }
-            // Захват курсора по клику в окне игры; Esc отпускает.
-            if (Input.GetMouseButtonDown(0) && Cursor.lockState != CursorLockMode.Locked && !swingingNow) Cursor.lockState = CursorLockMode.Locked;
+            // Мышь — камера: в игре курсор захвачен; Esc отпускает, клик в окне — снова захват.
+            if (Cursor.lockState != CursorLockMode.Locked && Input.GetMouseButtonDown(0)) Cursor.lockState = CursorLockMode.Locked;
             if (Input.GetKeyDown(KeyCode.Escape)) Cursor.lockState = CursorLockMode.None;
             Cursor.visible = Cursor.lockState != CursorLockMode.Locked;
 
@@ -232,7 +235,7 @@ namespace SpiderMan
                     en.transform.position = Vector3.MoveTowards(en.transform.position, home, 2f * Time.deltaTime);
                 }
                 if (dist < 1.8f && invuln <= 0f) { hp = Mathf.Max(0f, hp - 8f); invuln = 0.8f; if (hp <= 0f) { hero.Respawn(); hp = 100f; } }
-                if (Input.GetKeyDown(KeyCode.E) && dist < 3.5f)
+                if ((Input.GetKeyDown(KeyCode.E) || (Cursor.lockState == CursorLockMode.Locked && Input.GetMouseButtonDown(0))) && dist < 3.5f)
                 {
                     enemyHp[i] -= 15f;
                     if (enemyHp[i] <= 0f) { Destroy(en); score += 25; }
@@ -245,7 +248,7 @@ namespace SpiderMan
 
         private void LogDiag()
         {
-            Debug.Log($"[SpiderMan] герой {hero.transform.position} · grounded={hero.grounded} · swinging={hero.swinging} · скорость={hero.Speed:0} · паутина={hero.web:0.00} · тайники={collected} · счёт={score}");
+            Debug.Log($"[SpiderMan] герой {hero.transform.position} · grounded={hero.grounded} · swinging={hero.swinging} · скорость={hero.Speed:0} · паутина={hero.web:0.00} · тайники={collected} · счёт={score} · lock={Cursor.lockState}");
         }
 
         private void ApplyInspectCamera()
@@ -321,16 +324,16 @@ namespace SpiderMan
                 if (!string.IsNullOrEmpty(selectedInfo)) GUI.Label(new Rect(12, 34, 1400, 24), "Выбрано: " + selectedInfo, st);
                 return;
             }
-            GUI.Label(new Rect(12, 10, 900, 24), $"Скорость: {hero.Speed:0} м/с · {(hero.swinging ? "ПОЛЁТ НА ПАУТИНЕ" : (hero.grounded ? "на земле" : "в воздухе"))} · Счёт: {score} · Тайники: {collected}", st);
+            GUI.Label(new Rect(12, 10, 900, 24), $"Скорость: {hero.Speed:0} м/с · {(hero.swinging ? "ПОЛЁТ НА ПАУТИНЕ" : (hero.zipping ? "РЫВОК" : (hero.grounded ? "на земле" : "в воздухе")))} · Счёт: {score} · Тайники: {collected}", st);
             // Полоска паутины и здоровья.
             var bar = new Texture2D(1, 1); bar.SetPixel(0, 0, Color.white); bar.Apply();
-            GUI.color = new Color(0.95f, 0.95f, 1f); GUI.DrawTexture(new Rect(12, 40, 220 * hero.web, 12), bar);
+            GUI.color = new Color(0.95f, 0.95f, 1f); GUI.DrawTexture(new Rect(12, 40, 220 * hero.Web, 12), bar);
             GUI.color = new Color(1f, 0.35f, 0.3f); GUI.DrawTexture(new Rect(12, 58, 220 * (hp / 100f), 12), bar);
             GUI.color = Color.white;
             GUI.Label(new Rect(240, 36, 300, 24), "паутина", st);
             GUI.Label(new Rect(240, 54, 300, 24), $"здоровье {hp:0}", st);
             if (hintT > 0f) GUI.Label(new Rect(Screen.width * 0.5f - 100, 80, 300, 30), "+18 · паучий тайник!", st);
-            GUI.Label(new Rect(12, Screen.height - 30, 1200, 24), "WASD — бег · Shift — спринт · Пробел/ЛКМ — паутина и прыжок · E — удар · T — костюм · R — на спавн · Tab — просмотр карты", st);
+            GUI.Label(new Rect(12, Screen.height - 30, 1260, 24), "WASD — бег · Shift — спринт · Пробел — прыжок · ПКМ/X/Z — паутина (держать) · Q — рывок к точке / подмотка · E/ЛКМ — удар · C — уклонение · T — костюм · R — на спавн · Tab — просмотр карты", st);
         }
     }
 }
