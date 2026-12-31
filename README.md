@@ -457,6 +457,19 @@ React-компоненты показывают экраны по состоян
 
 ## Журнал изменений
 
+**2026-12-31 — Unity: этап 0 (каркас проекта и парсер карты)**
+
+- Проект Unity 6000.6.10f1 создан в `D:\UnityProjects\SpiderManUnity` (исходники продублированы в
+  `unity/SpiderManUnity/`: `Assets`, `Packages`, `ProjectSettings`, `README.md`); редактор карт и
+  редактор паучка в Unity не переносятся — в Unity карта это сцена, а инструменты в меню «SpiderMan».
+- Парсер `SpiderMap/1` на C# (`Assets/SpiderMan/Scripts/Map/MapFormat.cs`): обычный и компактный JSON,
+  мир, метаданные, `data` как `JObject`, запись в компактный JSON; `MapStore.cs` читает карты из
+  `StreamingAssets` (`meridian.map.json` и `maps/index.json` + `maps/*.map.json`).
+- `MapBoot.cs` при запуске читает карту и пишет сводку в лог; меню **SpiderMan → Карта**: «Проверить
+  загрузку», «Создать тестовую сцену», «Собрать Windows» (`Build/Windows/SpiderMan.exe`).
+- Проверено: 3/3 EditMode-теста (круговорот JSON, ошибки формата, реальный Меридиан 32 226 сущностей
+  и карта проекта), сборка Windows 108 МБ, запуск собранной игры — в логе «карта «Меридиан» загружена».
+
 **2026-12-29 — этап 6: префабы и список карт проекта**
 
 - **Префабы** (`src/engine/map/prefab.ts`, `prefabs.ts`): 12 встроенных шаблонов — «Дом с крышей

@@ -1,0 +1,7 @@
+{
+  "name": "SpiderMan",
+  "rootNamespace": "SpiderMan",
+  "references": ["Unity.Newtonsoft.Json"],
+  "includePlatforms": [],
+  "autoReferenced": true
+}

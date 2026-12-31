@@ -33,3 +33,12 @@ pnpm-debug.log*
 # Временные файлы автотестов (см. .rig/)
 .rig/tmp/
 *.local.png
+# Игнорировать тяжёлые папки Unity
+unity/SpiderManUnity/Library/
+unity/SpiderManUnity/Temp/
+unity/SpiderManUnity/Logs/
+unity/SpiderManUnity/obj/
+unity/SpiderManUnity/Build/
+unity/SpiderManUnity/UserSettings/
+*.csproj
+*.sln
