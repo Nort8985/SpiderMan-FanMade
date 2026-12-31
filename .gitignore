@@ -34,16 +34,11 @@ pnpm-debug.log*
 .rig/tmp/
 *.local.png
 # Игнорировать тяжёлые папки Unity
-unity/SpiderManUnity/Library/
-unity/SpiderManUnity/Temp/
-unity/SpiderManUnity/Logs/
-unity/SpiderManUnity/obj/
-unity/SpiderManUnity/Build/
-unity/SpiderManUnity/UserSettings/
 *.csproj
 *.sln
 
 # Сцена Unity с 32 226 объектами карты — 120 МБ (больше лимита GitHub 100 МБ).
 # Она собирается локально командой SpiderMan → Карта → Обновить объекты карты в сцене.
-unity/SpiderManUnity/Assets/SpiderMan/Scenes/City.unity
-unity/SpiderManUnity/Assets/SpiderMan/Scenes/City.unity.meta
+
+# Unity-проект живёт локально (D:\UnityProjects\SpiderManUnity) и в git не хранится
+unity/

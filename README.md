@@ -457,6 +457,14 @@ React-компоненты показывают экраны по состоян
 
 ## Журнал изменений
 
+**2026-12-31 — Unity: в проекте остался только город; файлы Unity убраны с GitHub**
+
+- В локальном Unity-проекте (`D:\UnityProjects\SpiderManUnity`) удалены герой, камера от третьего лица,
+  враги, тайники и HUD (`Assets/SpiderMan/Scripts/Game/`). `MapBoot` теперь только показывает город:
+  объекты `CityObjects` (32 226), орбитальная камера, выбор объекта кликом с рамкой и подписью, `F` — навести.
+- Папка `unity/` удалена из репозитория (git и GitHub) и добавлена в `.gitignore`: исходники Unity
+  остаются только на диске в `D:\UnityProjects\SpiderManUnity`.
+
 **2026-12-31 — Unity: этап 1 (все объекты карты — объектами сцены)**
 
 - `MapSceneBuilder` (`Assets/SpiderMan/Editor/MapSceneBuilder.cs`): карта `SpiderMap/1` переносится в сцену

@@ -1,7 +1,0 @@
-{
-  "name": "SpiderMan.Tests",
-  "rootNamespace": "SpiderMan.Tests",
-  "references": ["SpiderMan"],
-  "includePlatforms": ["Editor"],
-  "autoReferenced": false
-}

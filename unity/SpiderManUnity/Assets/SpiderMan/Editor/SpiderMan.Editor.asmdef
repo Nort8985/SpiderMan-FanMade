@@ -1,7 +1,0 @@
-{
-  "name": "SpiderMan.Editor",
-  "rootNamespace": "SpiderMan.EditorTools",
-  "references": ["SpiderMan"],
-  "includePlatforms": ["Editor"],
-  "autoReferenced": true
-}
