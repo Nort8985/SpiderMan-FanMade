@@ -42,3 +42,8 @@ unity/SpiderManUnity/Build/
 unity/SpiderManUnity/UserSettings/
 *.csproj
 *.sln
+
+# Сцена Unity с 32 226 объектами карты — 120 МБ (больше лимита GitHub 100 МБ).
+# Она собирается локально командой SpiderMan → Карта → Обновить объекты карты в сцене.
+unity/SpiderManUnity/Assets/SpiderMan/Scenes/City.unity
+unity/SpiderManUnity/Assets/SpiderMan/Scenes/City.unity.meta
