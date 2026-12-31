@@ -1,63 +1,36 @@
-Unity — проект
-===============
+# Unity — проект
 
 Игра в Unity (6000.6.10f1, Windows-билд). Редактор карт и редактор паучка остаются в веб-версии; здесь карта — это сцена Unity.
 
-Где лежит
----------
+## Где лежит
 
-- Проект: `D:\UnityProjects\SpiderManUnity` (вне git веб-репозитория — `Library` большая).
+- Проект: `D:\UnityProjects\SpiderManUnity` (вне git — `Library` большая).
 - Исходники для git: `unity/SpiderManUnity/` (`Assets`, `Packages`, `ProjectSettings`, `README.md`).
 
-Этап 0 — каркас и парсер карты
-------------------------------
+## Что уже работает
 
-- `Assets/SpiderMan/Scripts/Map/MapFormat.cs` — парсер и сериализатор `SpiderMap/1` (обычный и компактный JSON, мир, метаданные, `data` как `JObject`).
-- `Assets/SpiderMan/Scripts/Map/MapStore.cs` — загрузка карт из `StreamingAssets`: `meridian.map.json` и `maps/index.json` + `maps/*.map.json`.
-- `Assets/SpiderMan/Scripts/Map/MapVisual.cs` — как сущность карты выглядит в сцене (позиция/поворот/размер/цвет по виду).
-- `Assets/SpiderMan/Tests/EditMode/MapFormatTests.cs` — тесты парсера и реального Меридиана.
+- **Карта** (`Assets/SpiderMan/Scripts/Map/MapFormat.cs`, `MapStore.cs`): парсер `SpiderMap/1`, загрузка из `StreamingAssets` (`meridian.map.json`, `maps/index.json`).
+- **Сцена** (`MapSceneBuilder` + меню **SpiderMan → Карта**): все 32 226 объектов карты — настоящие GameObject-ы `CityObjects` (группы по видам, меши, палитра, коллайдеры, `MapEntityInfo`). Сцена `City.unity` весит ~120 МБ и в git не коммитится — собирается командой «Создать тестовую сцену» / «Обновить объекты карты в сцене».
+- **Игра** (`MapBoot`, `HeroController`, `HeroRig`, `CameraRig`):
+  - герой на крыше ориентира (процедурная красно-синяя модель; `T` — переодеть в Майлза);
+  - `WASD` — бег, `Shift` — спринт, `Ctrl` — шаг, `Пробел` — прыжок, `Пробел`/ЛКМ в воздухе — полёт на паутине (маятник к ближайшей точке рывка из карты, 9 535 точек), `E` — удар;
+  - враги-хулиганы (5) ходят к герою и бьют, гибнут от `E`; 14 «паучьих тайников» на крышах дают очки;
+  - HUD: скорость, полоска паутины и здоровья, счёт, подсказки; `R` — на спавн; `Tab` — режим просмотра карты (орбита, выбор объекта кликом, `F` — навести);
+  - если объектов в сцене нет — резервный instanced-город (`CityView`) и площадка для героя.
+- **Сборка Windows**: `Build/Windows/SpiderMan.exe` (132 МБ).
 
-Этап 1 — карта в сцене Unity настоящими объектами
--------------------------------------------------
-
-- **Меню SpiderMan → Карта → «Обновить объекты карты в сцене»**: строит `CityObjects` — группы по видам (`buildings`, `roads`, `roofs`, `props`, `signs`, `patches`, `bridges`, `blocks`, `perches`, `spawns`, …), внутри — каждый объект карты отдельным GameObject: `MeshFilter` (UnitBox / MarkerOcta), `MeshRenderer` с материалом из палитры, `BoxCollider` и компонент `MapEntityInfo` (id, kind, layerName, entityName).
-- **«Создать тестовую сцену»** делает новую сцену `Assets/SpiderMan/Scenes/City.unity`: камера, солнце, все 32 226 объектов карты, `MapBoot`. Сцена уже собрана и лежит в проекте.
-- **«Собрать Windows»** — сборка `Build/Windows/SpiderMan.exe`.
-- В игре (Play в редакторе или собранный exe): `MapBoot` работает по объектам сцены — ПКМ/СКМ орбита, колесо масштаб, ЛКМ выбор объекта (луч по коллайдерам, рамка вокруг выбранного, подпись вверху), `F` — навести камеру. Если объектов в сцене нет — строится резервный instanced-город (`CityView`).
-
-Команды (PowerShell)
---------------------
+## Команды
 
 ```powershell
 $unity = 'C:\Program Files\Unity\Hub\Editor\6000.6.10f1\Editor\Unity.exe'
-$env:TEMP = 'D:\Temp'; $env:TMP = 'D:\Temp'   # на C: мало места
-
-# тесты
-& $unity -batchmode -nographics -projectPath D:\UnityProjects\SpiderManUnity `
-  -runTests -testPlatform EditMode -testResults D:\Temp\unity-tests.xml -logFile D:\Temp\unity-tests.log
-
-# пересобрать объекты карты в сцене (из StreamingAssets/meridian.map.json)
-& $unity -batchmode -nographics -quit -projectPath D:\UnityProjects\SpiderManUnity `
-  -executeMethod SpiderMan.EditorTools.MapCommands.RebuildSceneObjects -logFile D:\Temp\unity-scene.log
-
-# новая тестовая сцена / сборка Windows
-& $unity -batchmode -nographics -quit -projectPath D:\UnityProjects\SpiderManUnity `
-  -executeMethod SpiderMan.EditorTools.MapCommands.CreateScene -logFile D:\Temp\unity-scene.log
-& $unity -batchmode -nographics -quit -projectPath D:\UnityProjects\SpiderManUnity `
-  -executeMethod SpiderMan.EditorTools.MapCommands.BuildWindows -logFile D:\Temp\unity-build.log
+$env:TEMP = 'D:\Temp'; $env:TMP = 'D:\Temp'
+# тесты (6 шт.)
+& $unity -batchmode -nographics -projectPath D:\UnityProjects\SpiderManUnity -runTests -testPlatform EditMode -testResults D:\Temp\unity-tests.xml -logFile D:\Temp\unity-tests.log
+# сборка Windows (если редактор открыт — на копии проекта без Library/Build, затем перенести Build)
+& $unity -batchmode -nographics -quit -projectPath D:\UnityProjects\SpiderManUnity -executeMethod SpiderMan.EditorTools.MapCommands.BuildWindows -logFile D:\Temp\unity-build.log
 ```
 
-Важно: пока редактор Unity открыт, `-batchmode` по этому же проекту не запускается (проект занят). Для фоновых команд можно собрать копию проекта без `Library/Build` (например, в `D:\Temp\SpiderManBuildProj`) и запускать Unity на копии, а готовые `Assets/SpiderMan/Scenes/City.unity`, `Meshes`, `Materials` переносить в основной проект.
+## Ограничения (по сравнению с веб-версией)
 
-Что в сцене сейчас
-------------------
-
-- `CityObjects`: 32 226 объектов в 14 группах; группы `blocks` и `perches` по умолчанию выключены (как в веб-редакторе — включаются галочкой в Hierarchy).
-- Меши: `Assets/SpiderMan/Meshes/UnitBox.asset`, `MarkerOcta.asset`; материалы палитры: `Assets/SpiderMan/Materials/Palette/c_<hex>.mat` (общие для одинаковых цветов).
-
-Дальше
-------
-
-- Этап 2: герой (GLB, риг, анимации `SpiderMotion/1`), управление, паутина, физика.
-- Этап 3: город в игре (коллизии, крыши, трафик, враги, миссии, HUD, звук, сохранения).
-- Этап 4: сборка Windows/WebGL, CI.
+- Модель героя процедурная (капсулы), а не GLB Майлза/классики; анимации — процедурные (бег, полёт, прыжок), без `SpiderMotion/1`.
+- Нет трафика, миссий, сохранений прогресса, звука, WebGL/Android-сборок — это следующие шаги.
